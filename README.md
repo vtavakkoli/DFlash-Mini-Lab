@@ -10,10 +10,6 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[![Benchmark dashboard](https://img.shields.io/badge/Benchmark-Live_dashboard-7c3aed?style=for-the-badge)](https://vtavakkoli.github.io/DFlash-Mini-Lab/)
-[![Qwen V15](https://img.shields.io/badge/Qwen_V15-2.846%C3%97_observed_speedup-15803d?style=for-the-badge)](#qwen-v15--experimental-gpu-track)
-[![Exactness](https://img.shields.io/badge/Observed_token_agreement-100%25-15803d?style=for-the-badge)](#qwen-v15--experimental-gpu-track)
-
 [Quick start](#zero-install-local-runners) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
