@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,50 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
+| **Experimental V15–V19** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V19 — reliability-gated speculation
+
+V19 targets V18's overhead on unpredictable, EOS-aware generation without changing target weights. It uses measured single-token latency and the actual cost of draft, snapshot, verification and replay:
+
+- **Probe → grow → cooldown:** begin with small draft blocks, grow geometrically after profitable full acceptance, shrink after partial acceptance, and use exponentially increasing per-source cooldowns after unprofitable attempts.
+- **Indexed local long spans:** search observed history for the nearest suffix match with enough continuation; query the global n-gram only if no usable local draft is available. During cooldown, fall back to greedy decoding.
+- **Transactional hybrid cache:** snapshot the complete cache, commit verified full blocks, and replay only the accepted prefix on rejection. No speculative state is reused after rejection.
+- **Matched evaluation:** each output is compared with cached greedy token IDs. Reports include actual throughput, acceptance, target calls, replay counts, cooldowns, first mismatch, strict short-answer accuracy, and per-source timing. Results are saved after every case, with progress and ETA in logs.
+
+The default gate is a heuristic (8-token initial block, 2-token minimum draft, 1.05× required local benefit, 8–128-token cooldown); these values are starting points, not validated optima. The controller resets for every sample. Numerical equivalence of block forwards to tokenwise forwards must be checked empirically, especially in BF16.
+
+| Suite | Purpose | EOS |
+|---|---|---|
+| `legacy` | Historical six-prompt, fixed-length V15/V18 comparison | Ignored |
+| `legacy-eos` | Same six prompts with natural stopping | Honored |
+| `fast` | FastEval-50 strict short-answer accuracy | Honored |
+| `generation` / `long` | 50 independent generation prompts per suite | Honored |
+
+Run CPU-only tests (no model or CUDA required):
+
+```bash
+python -m unittest discover -s tests -p test_qwen_v19.py -v
+```
+
+Compare V19, V18 adaptive, legacy, and greedy using the same model and workload:
+
+```bash
+python -u run_qwen_v19.py --gpu 2 --dtype float32 --suite legacy \
+  --tokens 2048 --train-tokens 1024 --width 128 --compare-adaptive \
+  --output logs/v19-legacy.json
+
+python -u run_qwen_v19.py --gpu 3 --dtype float32 --suite fast \
+  --limit 50 --tokens 64 --train-tokens 1024 --width 128 --compare-adaptive \
+  --output logs/v19-fast50.json
+```
+
+Use `--skip-legacy` for a faster greedy/V19 comparison, `--source local` or `--source ngram` for ablations, and `--dtype bfloat16` for a separate precision audit. Exit status 2 indicates a mismatch or accuracy regression. The report's `eligible_for_speedup_claim` requires all requested cases to finish, exact sequences, zero accuracy regressions, nonzero accepted draft tokens and measured speedup above 1×. It does not imply generalization beyond that suite. A real GPU speedup has **not yet been verified for V19**.
+
+See [V19 implementation](run_qwen_v19.py) and [CPU control/cache tests](tests/test_qwen_v19.py).
 
 ## Qwen V15 — experimental GPU track
 
@@ -354,3 +394,4 @@ docs/gpu.md                                 GPU local protocol
 ## License
 
 MIT.
+
