@@ -32,6 +32,7 @@ class Neural(nn.Module):
         self.offset=nn.Parameter(torch.randn(horizon,dim)*.02)
         self.head=nn.Linear(dim,vocab,bias=False)
         self.head.weight=self.emb.weight
+        nn.init.normal_(self.emb.weight, mean=0., std=.02)
     def forward(self,x):
         h=self.encoder(self.emb(x)+self.pos)[ :,-1]
         return self.head(h[:,None,:]+self.offset)
@@ -172,6 +173,7 @@ def main():
             if count>=a.teacher_tokens: break
         examples=[(j,k) for j,s in enumerate(trajectories) for k in range(32,len(s)-7)]
         if not examples: raise RuntimeError("No training windows")
+        print(f'Training windows={len(examples)} teacher_tokens={count}',flush=True)
         opt=torch.optim.AdamW(net.parameters(),lr=3e-4)
         net.train()
         for step in range(a.steps):
@@ -183,10 +185,11 @@ def main():
             loss=nn.functional.cross_entropy(logits.flatten(0,1),y.flatten(),reduction="none").reshape(-1,8)
             weights=torch.arange(1,9,device=device).float().reciprocal()
             loss=(loss*weights).sum()/ (a.batch*weights.sum())
+            if not torch.isfinite(loss): raise RuntimeError('Non-finite training loss')
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(),1.)
             opt.step()
-            if step%50==0: print(f"Train {step+1}/{a.steps} loss={loss.item():.4f}",flush=True)
+            if step%50==0 or step==a.steps-1: print(f"Train {step+1}/{a.steps} loss={loss.item():.4f}",flush=True)
         torch.save(dict(model=a.model,dtype=a.dtype,vocab=vocab,weights=net.state_dict(),trajectories=trajectories,teacher_tokens=count),path)
     else:
         ck=torch.load(path,map_location="cpu",weights_only=True)
