@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,51 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V19** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
+| **Experimental V15–V20** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V20 — reliability and budget-gated speculation
+
+V20 preserves the V19 transactional decoder as a separately timed reference. It targets the remaining overhead of speculative decoding on diverse output rather than optimizing repetitive continuations alone.
+
+| Measured V19 reference (Qwen3.5-0.8B, A30, FP32) | V18 adaptive | V19 |
+|---|---:|---:|
+| Fixed-length legacy, 6 × 2,048 tokens | 4.709× | 8.631× |
+| GenerationEval-50, 256-token cap, EOS-aware | 0.891× | 0.913× |
+| FastEval-50, EOS-aware | 0.984× | 0.984× |
+
+These are separate matched runs against cached greedy. V19's fixed-length benchmark contains highly repetitive text and is not a general-purpose speedup claim. All cases in the three reports matched the baseline token sequences; FastEval-50 scored 52% for both V19 and greedy. **V20 GPU measurements are pending.**
+
+### V20 changes
+
+- **Evidence gate:** indexed suffix retrieval checks match length and agreement across observed continuations before initiating a transaction; weak and strong local matches have separate online state.
+- **Confidence-limited exploration:** a sliding window of profitable/unprofitable *rounds* supplies a one-sided Wilson score per source/evidence regime. Uncertified regimes can explore within a small block-width cap; successful regimes can grow to 128 total tokens. This is a conservative heuristic, not a calibrated probability or proof of future profitability.
+- **Estimated overhead ledger:** every request starts with four greedy-token cost units, replenishes 0.015 units per greedy step, credits realized estimated savings and debits losses. A predicted reserve must be affordable before verification; a cheaper probe can be selected. Unexpected cost overruns and debt are explicitly reported. This bounds reserved expenditure, not arbitrary future wall-clock cost.
+- **Selective snapshot:** in auto mode, only initialized append-only attention KV tensors from the exact recognized dynamic cache class are eligible for sharing. Every recurrent, convolution and other state remains deep-copied. An installed-code structural check and disposable GPU preflight test isolation, logits and layer-state equivalence; unsupported layouts or failed checks use full snapshots. All actual evaluation sequences still require independent greedy agreement.
+- **Diagnostics and reproducibility:** atomic per-case JSON, live ETA, first mismatch, strict FastEval-50 accuracy, source/evidence metrics, ledger reconciliation and reserve overruns, estimated avoided KV-copy bytes, verification and replay timings. A snapshot-time reading in ordinary mode is host-side enqueue time; use diagnostic `--profile-phases` to synchronize after copies (this adds overhead and does not qualify as a speedup claim).
+
+### Run V20
+
+```bash
+python -m unittest discover -s tests -p 'test_qwen_v*.py' -v
+
+# Matched greedy / V19 / V20 (same model, prompts, lengths and teacher data)
+python -u run_qwen_v20.py --gpu 2 --dtype float32 --suite legacy \
+  --tokens 2048 --train-tokens 1024 --width 128 --output logs/v20-legacy.json
+
+python -u run_qwen_v20.py --gpu 3 --dtype float32 --suite generation \
+  --limit 50 --tokens 256 --train-tokens 1024 --width 128 --output logs/v20-generation50.json
+
+# EOS-aware quality audit
+python -u run_qwen_v20.py --gpu 3 --dtype float32 --suite fast \
+  --limit 50 --tokens 64 --train-tokens 1024 --width 128 --output logs/v20-fast50.json
+```
+
+Ablations: `--compare-full-snapshot` adds a matched V20 full-copy path; `--snapshot-mode full` forces safe full-copy mode; `--no-budget-gate`, `--no-confidence-gate`, and `--no-evidence-gate` disable individual decision gates. `--source local` / `--source ngram` isolate the V20 drafter (V19 retains its published default). `--compare-legacy` / `--compare-adaptive` include V18 references, and `--skip-v19` reduces run time. Use `--suite long --limit 50 --tokens 512` for realistic long generation and `--suite legacy-eos` to contrast natural stopping with fixed lengths. BF16 is a separate precision audit; no general numerical-exactness guarantee is implied by FP32 results.
+
+See [V20 implementation](run_qwen_v20.py) and [CPU tests](tests/test_qwen_v20.py).
 
 ## Qwen V19 — reliability-gated speculation
 
