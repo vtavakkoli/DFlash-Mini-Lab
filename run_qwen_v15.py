@@ -39,11 +39,11 @@ class Drafter:
         seq = list(seq)
         out = []
         for _ in range(width):
-            for n in range(min(8,len(seq)),0,-1):
+            for n in range(min(8,len(seq)),2,-1):
                 c = self.table.get(tuple(seq[-n:]))
                 if c:
                     token, count = c.most_common(1)[0]
-                    if count / sum(c.values()) >= 0.5:
+                    if count >= 2 and count / sum(c.values()) >= 0.85:
                         out.append(token)
                         seq.append(token)
                         break
@@ -71,6 +71,17 @@ def run(model, ids, count, drafter=None, width=4):
         remaining = count - len(generated)
         # The first token is already known exactly; draft only its successors.
         draft = drafter.propose(seq+[next_id], min(width-1, remaining-1)) if drafter else []
+        # Prefer exact prompt-local repeated spans over weak global guesses.
+        if drafter and remaining > 1:
+            history = seq + [next_id]
+            for n in range(min(12, len(history)-1), 3, -1):
+                matches = [i for i in range(len(history)-n) if history[i:i+n] == history[-n:]]
+                if matches:
+                    i = matches[-1] + n
+                    local = history[i:min(i+width-1,i+remaining-1,len(history))]
+                    if local:
+                        draft = local
+                        break
         block = [next_id]+draft
         proposed += len(draft)
         if len(block)==1:
@@ -135,7 +146,7 @@ def main():
                 rows.append(dict(prompt=prompt,width=width,repeat=repeat,exact=exact,**metrics))
                 if not exact:
                     with open(a.output,"w") as f: json.dump(rows,f,indent=2)
-                    raise RuntimeError(f"Exactness failure: {prompt}, width={width}")
+                    print(f"Exactness failure: {prompt}, width={width}, first mismatch={next((i for i,(x,y) in enumerate(zip(output,reference)) if x!=y),None)}", flush=True)
     baseline=statistics.median(r["tokens_per_second"] for r in rows if r["width"]==1)
     summary={}
     for width in sorted(set(r["width"] for r in rows)):
@@ -143,6 +154,7 @@ def main():
         speed=statistics.median(r["tokens_per_second"] for r in group)
         summary[width]=dict(tokens_per_second=speed,speedup=speed/baseline,
             all_exact=all(r["exact"] for r in group),
+            eligible_for_speedup_claim=all(r["exact"] for r in group),
             acceptance=sum(r["accepted"] for r in group)/max(1,sum(r["proposed"] for r in group)),
             mean_target_calls=statistics.mean(r["target_calls"] for r in group))
     report=dict(config=vars(a),summary=summary,rows=rows)
