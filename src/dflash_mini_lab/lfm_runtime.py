@@ -34,7 +34,8 @@ def _context_seed(context: np.ndarray, prev_token: int, salt: int = 0) -> np.uin
 
 
 def _gumbel_for_ids(ids: np.ndarray, seed: np.uint64, position: int) -> np.ndarray:
-    x = np.asarray(ids, dtype=np.uint64) + seed + np.uint64(position + 1) * _C1
+    offset = np.uint64(((int(position) + 1) * int(_C1)) & int(_MASK64))
+    x = np.asarray(ids, dtype=np.uint64) + seed + offset
     x = (x ^ (x >> np.uint64(30))) * _C2 & _MASK64; x = (x ^ (x >> np.uint64(27))) * _C3 & _MASK64; x = x ^ (x >> np.uint64(31))
     u = ((x >> np.uint64(11)).astype(np.float64) + 0.5) * (1.0 / (1 << 53)); u = np.clip(u, 1e-12, 1.0 - 1e-12)
     return -np.log(-np.log(u))
