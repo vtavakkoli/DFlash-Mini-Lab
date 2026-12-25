@@ -12,6 +12,7 @@ from . import lfm_all12_benchmark as base
 from .lfm_benchmark import _read_prompts
 from .lfm_dspark import LfmDSparkRuntime
 from .lfm_tuning import calibrate_verify_widths
+from .lfm_verification import first_mismatch, greedy_reference
 from .lfm_showcase import calibrate_act
 from .lfm_v9v10_benchmark import calibrate_dspark, calibrate_v10
 from .v11_benchmark import V11_METHOD, calibrate_v11
@@ -44,7 +45,7 @@ METHOD_INFO = {
 
 
 def _greedy_reference(runtime: LfmDSparkRuntime, ids: np.ndarray, tokens: int) -> np.ndarray:
-    return base._greedy_reference(runtime, ids, tokens)
+    return greedy_reference(runtime, ids, tokens)
 
 
 def _summary(rows: list[dict]) -> dict:
@@ -142,64 +143,53 @@ def _run_method_impl(
     )
 
 
-def benchmark(
-    runtime: LfmDSparkRuntime,
-    prompts: list[str],
-    *,
-    tokens: int,
-    repeats: int,
-    top_k: int,
-    jump_weight: float,
-    fused_weight: float,
-    boltzmann_temperature: float,
-    bmobs_temperature: float,
-    act_threshold: float,
-    dspark_floor: float,
-    v10_config,
-    v11_config,
-    v12_model,
-    v12_config,
-    v14_estimator,
-):
+def _map(runtime, workers, fn, jobs, *shared):
+    if workers is None:
+        return [fn(runtime, job, *shared) for job in jobs]
+    return workers.map(fn, jobs, *shared)
+
+
+def _reference_job(runtime, prompt, tokens):
+    return _greedy_reference(runtime, runtime.encode(prompt), tokens)
+
+
+def _measure_pair(runtime, job, tokens, repeats, widths, options):
+    # Keep normal and all speculative methods on the same device for each pair.
+    prompt_index, repeat, prompt, reference = job
+    ids = runtime.encode(prompt)
+    runtime.verify_widths = widths
+    shift = (prompt_index * repeats + repeat) % len(METHODS)
+    rows, outputs = {}, {}
+    for method in METHODS[shift:] + METHODS[:shift]:
+        output, stats, meta = _run_method(method, runtime, ids, tokens, **options)
+        row = stats.to_dict()
+        row.update(meta)
+        row.update(prompt=prompt, prompt_index=prompt_index, repeat=repeat,
+                   exact_match=bool(np.array_equal(output, reference)))
+        if hasattr(runtime, "device_info"):
+            row["gpu_index"] = runtime.device_info["device_index"]
+        if not row["exact_match"]:
+            row["mismatch"] = first_mismatch(reference, output, len(ids))
+        rows[method] = row
+        if repeat == 0:
+            outputs[method] = runtime.decode(output)
+    return rows, outputs
+
+
+def benchmark(runtime, prompts, *, tokens, repeats, workers=None, **options):
+    repeats = max(1, int(repeats))
+    references = _map(runtime, workers, _reference_job, prompts, tokens)
+    jobs = [(i, r, prompt, references[i]) for i, prompt in enumerate(prompts)
+            for r in range(repeats)]
+    results = _map(runtime, workers, _measure_pair, jobs, tokens, repeats,
+                   getattr(runtime, "verify_widths", {}), options)
     rows = {method: [] for method in METHODS}
     examples = []
-    for prompt_index, prompt in enumerate(prompts):
-        ids = runtime.encode(prompt)
-        reference = _greedy_reference(runtime, ids, tokens)
-        first_text = {}
-        for repeat in range(max(1, int(repeats))):
-            shift = (prompt_index * max(1, int(repeats)) + repeat) % len(METHODS)
-            order = METHODS[shift:] + METHODS[:shift]
-            for method in order:
-                output, stats, meta = _run_method(
-                    method,
-                    runtime,
-                    ids,
-                    tokens,
-                    top_k=top_k,
-                    jump_weight=jump_weight,
-                    fused_weight=fused_weight,
-                    boltzmann_temperature=boltzmann_temperature,
-                    bmobs_temperature=bmobs_temperature,
-                    act_threshold=act_threshold,
-                    dspark_floor=dspark_floor,
-                    v10_config=v10_config,
-                    v11_config=v11_config,
-                    v12_model=v12_model,
-                    v12_config=v12_config,
-                    v14_estimator=v14_estimator,
-                )
-                row = stats.to_dict()
-                row.update(meta)
-                row.update(
-                    prompt=prompt,
-                    prompt_index=int(prompt_index),
-                    repeat=int(repeat),
-                    exact_match=bool(np.array_equal(output, reference)),
-                )
-                rows[method].append(row)
-                first_text.setdefault(method, runtime.decode(output))
-        examples.append({"prompt": prompt, "reference": runtime.decode(reference), "outputs": first_text})
+    for (i, repeat, prompt, reference), (sample, outputs) in zip(jobs, results, strict=True):
+        for method in METHODS:
+            rows[method].append(sample[method])
+        if repeat == 0:
+            examples.append({"prompt": prompt, "reference": runtime.decode(reference), "outputs": outputs})
 
     summary = {method: _summary(rows[method]) for method in METHODS}
     normal_tps = float(summary["normal"]["tokens_per_second_median"])
@@ -275,8 +265,30 @@ def _report_html(data: dict) -> str:
 <script id='payload' type='application/json'>{payload}</script><script>{js}</script></main></body></html>"""
 
 
-def run(args: argparse.Namespace) -> dict:
-    runtime = LfmDSparkRuntime(args.aux, args.dspark, cpu_threads=args.cpu_threads, dtype=args.dtype)
+def _policy_job(runtime, name, prompts, args):
+    calibrator = {"act": calibrate_act, "dspark": calibrate_dspark,
+                  "v10": calibrate_v10, "v11": calibrate_v11}[name]
+    extra = {"top_k": args.top_k} if name == "dspark" else {}
+    return calibrator(runtime, prompts, tokens=args.calibration_tokens, **extra)
+
+
+def _width_job(runtime, methods, prompts, args, options):
+    def trial(method, ids, tokens):
+        return _run_method(method, runtime, ids, tokens, **options)
+    return calibrate_verify_widths(runtime, prompts, methods, trial,
+                                   tokens=args.calibration_tokens,
+                                   repeats=getattr(args, "tuning_repeats", 2))
+
+
+def _warm(runtime, prompt):
+    warm_ids = runtime.encode(prompt)
+    runtime.target_logits(warm_ids)
+    runtime.draft_logits(runtime.context_features(warm_ids))
+
+
+def run(args: argparse.Namespace, *, runtime=None, workers=None, write_report=True) -> dict:
+    if runtime is None:
+        runtime = LfmDSparkRuntime(args.aux, args.dspark, cpu_threads=args.cpu_threads, dtype=args.dtype)
     prompts = _read_prompts(args.prompts, args.prompt_limit)
     calibration_prompts = _read_prompts(args.calibration_prompts, args.calibration_prompt_limit)
     if not prompts or not calibration_prompts:
@@ -288,61 +300,40 @@ def run(args: argparse.Namespace) -> dict:
     if getattr(args, "tune", False) and getattr(args, "tuning_repeats", 2) < 1:
         raise ValueError("tuning repeats must be positive")
 
-    warm_ids = runtime.encode(prompts[0])
-    _ = runtime.target_logits(warm_ids)
-    _ = runtime.draft_logits(runtime.context_features(warm_ids))
+    if workers is None:
+        _warm(runtime, prompts[0])
+    else:
+        workers.map(_warm, [prompts[0]] * workers.size)
 
     print("Calibrating ACT, DSpark, V10 and V11 on separate prompts...", flush=True)
-    act_threshold, act_cal = calibrate_act(runtime, calibration_prompts, tokens=args.calibration_tokens)
-    dspark_floor, dspark_cal = calibrate_dspark(
-        runtime, calibration_prompts, tokens=args.calibration_tokens, top_k=args.top_k
+    (act_threshold, act_cal), (dspark_floor, dspark_cal), (v10_config, v10_cal), (v11_config, v11_cal) = _map(
+        runtime, workers, _policy_job, ("act", "dspark", "v10", "v11"), calibration_prompts, args
     )
-    v10_config, v10_cal = calibrate_v10(runtime, calibration_prompts, tokens=args.calibration_tokens)
-    v11_config, v11_cal = calibrate_v11(runtime, calibration_prompts, tokens=args.calibration_tokens)
     v12_model = load_linear_model(args.v12_model)
     v12_config = base._v12_config(v12_model, args.top_k)
     v14_estimator = load_estimator(args.v14_model)
 
+    options = dict(
+        top_k=args.top_k, jump_weight=args.jump_weight, fused_weight=args.fused_weight,
+        boltzmann_temperature=args.boltzmann_temperature, bmobs_temperature=args.bmobs_temperature,
+        act_threshold=act_threshold, dspark_floor=dspark_floor,
+        v10_config=v10_config, v11_config=v11_config,
+        v12_model=v12_model, v12_config=v12_config, v14_estimator=v14_estimator,
+    )
     width_calibration = {"enabled": False}
     if getattr(args, "tune", False):
         print("Calibrating verification widths for all 14 methods...", flush=True)
-        def trial(method, ids, tokens):
-            return _run_method(
-                method, runtime, ids, tokens,
-                top_k=args.top_k, jump_weight=args.jump_weight,
-                fused_weight=args.fused_weight,
-                boltzmann_temperature=args.boltzmann_temperature,
-                bmobs_temperature=args.bmobs_temperature,
-                act_threshold=act_threshold, dspark_floor=dspark_floor,
-                v10_config=v10_config, v11_config=v11_config,
-                v12_model=v12_model, v12_config=v12_config,
-                v14_estimator=v14_estimator,
-            )
-        runtime.verify_widths, width_calibration = calibrate_verify_widths(
-            runtime, calibration_prompts, METHODS[1:], trial,
-            tokens=args.calibration_tokens,
-            repeats=getattr(args, "tuning_repeats", 2),
-        )
-        width_calibration["enabled"] = True
+        count = min(workers.size if workers else 1, len(METHODS) - 1)
+        groups = [METHODS[1 + i::count] for i in range(count)]
+        parts = _map(runtime, workers, _width_job, groups, calibration_prompts, args, options)
+        # Each method sees every calibration prompt and width on one device.
+        runtime.verify_widths = {m: w for selected, _ in parts for m, w in selected.items()}
+        trials = {m: t for _, cal in parts for m, t in cal["trials"].items()}
+        width_calibration = dict(parts[0][1], enabled=True, trials=trials)
 
     print("Benchmarking Normal + all 14 methods on held-out prompts...", flush=True)
     rows, summary, examples = benchmark(
-        runtime,
-        prompts,
-        tokens=args.tokens,
-        repeats=args.repeats,
-        top_k=args.top_k,
-        jump_weight=args.jump_weight,
-        fused_weight=args.fused_weight,
-        boltzmann_temperature=args.boltzmann_temperature,
-        bmobs_temperature=args.bmobs_temperature,
-        act_threshold=act_threshold,
-        dspark_floor=dspark_floor,
-        v10_config=v10_config,
-        v11_config=v11_config,
-        v12_model=v12_model,
-        v12_config=v12_config,
-        v14_estimator=v14_estimator,
+        runtime, prompts, tokens=args.tokens, repeats=args.repeats, workers=workers, **options
     )
     winner = max(METHODS[1:], key=lambda m: summary[m]["tokens_per_second_median"])
     data = {
@@ -417,6 +408,9 @@ def run(args: argparse.Namespace) -> dict:
         "winner": winner,
     }
 
+    if not write_report:
+        # GPU coordinator writes once, after precision and device metadata are known.
+        return data
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
     (out / "benchmark.json").write_text(

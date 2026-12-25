@@ -9,7 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .lfm_verification import trim_proposal, verify_draft as _verify
+from .lfm_verification import (
+    ExactnessError, trim_proposal, verify_draft as _verify,
+)
 
 from .lfm_benchmark import RealDecodeStats, _read_prompts, normal_decode, speculative_decode
 from .lfm_dspark import LfmDSparkRuntime
@@ -77,7 +79,7 @@ def calibrate_v11(runtime: LfmDSparkRuntime, prompts: list[str], *, tokens: int)
     valid1 = sorted((x for x in stage1 if x["all_exact"]), key=lambda x: (x["tokens_per_second"], -x["mean_guidance_scores"]), reverse=True)
     survivor_keys = {x["config_key"] for x in valid1[:4]}; survivors = [cfg for cfg in grid if config_key(cfg) in survivor_keys]
     stage2 = _eval_configs(runtime, prompts, references, survivors, tokens); valid2 = [x for x in stage2 if x["all_exact"]]
-    if not valid2: raise RuntimeError("No exact V11 calibration setting")
+    if not valid2: raise ExactnessError("No exact V11 calibration setting")
     best = max(valid2, key=lambda x: (x["tokens_per_second"], -x["mean_guidance_scores"])); selected = next(cfg for cfg in survivors if config_key(cfg) == best["config_key"])
     full = len(grid) * len(prompts); used = len(grid) + len(survivors) * len(prompts)
     return selected, {"stage1": stage1, "stage2": stage2, "selected": best, "plan": {"total_configs": len(grid), "stage1_prompts": 1, "survivors": len(survivors), "full_grid_prompt_config_evaluations": full, "successive_halving_prompt_config_evaluations": used, "calibration_work_reduction_fraction": 1.0 - used / max(full, 1), "training_steps": 0}}

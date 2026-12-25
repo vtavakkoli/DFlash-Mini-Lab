@@ -171,19 +171,46 @@ or:
 CUDA_DEVICE=0 docker compose --profile gpu run --rm test-gpu
 ```
 
-## TF32
+## Parallel benchmarks
 
-For float32 CUDA runs, TF32 is enabled by default where supported:
-
-```text
-LFM_ALLOW_TF32=1
-```
-
-Disable it with:
+Use `--gpus all` for all CUDA devices visible to your job or `--gpus 0,2` for a subset.
+These are logical indices within the existing `CUDA_VISIBLE_DEVICES` allocation.
+Omitting the flag keeps the single-device behavior. Launch once from the repository root.
+Each process loads one model replica and uses its own `--cpu-threads` budget.
 
 ```bash
-LFM_ALLOW_TF32=0 python run_gpu.py --dtype float32
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
+  .venv-qcenn/bin/python -u run_gpu.py --gpus all --no-bootstrap \
+  --dtype float32 --cpu-threads 1 --tokens 128 --repeats 5 --prompt-limit 6 \
+  --calibration-tokens 32 --calibration-prompt-limit 4 --tune --tuning-repeats 3 \
+  --output-dir gpu-reports-all
 ```
+
+Four policy searches run independently. Width tuning splits the 14 methods across devices.
+Each method compares all widths on one device. The coordinator shares the selected settings
+and one independent greedy reference per evaluation prompt. For each prompt and repeat,
+one device runs the baseline and all 14 speculative methods in rotated order. Six prompts and
+five repeats give 30 jobs and 450 measurements. On eight GPUs, each GPU handles three or
+four jobs. Use matching GPUs for this comparison. Short smoke runs may leave devices idle.
+
+Only the coordinator writes the combined report. `benchmark.json` includes `devices`,
+`config.gpu_indices`, `rows[method][i].gpu_index`, and `benchmark_wall_seconds`.
+The wall time includes worker startup, calibration, retries and evaluation. Compare it
+with the same run using `--gpus 0` and a separate output directory. Per-method
+speedups still measure decoding against greedy on matched trials.
+
+## Precision and exactness failures
+
+The default target dtype is FP16. Explicit `--dtype` takes precedence over `LFM_GPU_DTYPE`.
+FP32 uses eager attention with TF32 disabled for both matrix multiplication and convolution.
+For lower precision runs, `LFM_ALLOW_TF32=0` disables TF32 for float32 operations.
+
+If no policy or width passes exactness, or held-out output differs from greedy, a
+lower-precision run records `exactness-failure-<dtype>.json` and retries the entire study
+once in FP32. The report records `config.requested_dtype`, actual `config.dtype` and
+`attempts`. A successful FP32 retry establishes FP32 exactness only. Use
+`--no-fp32-retry` to require the requested dtype. FP32 mismatches and unrelated errors
+remain fatal. ACT diagnostics include the first differing token and prompt index.
 
 ## Artifact publishing
 
@@ -202,4 +229,5 @@ The meaningful comparisons are:
 - target calls, acceptance and tokens/target-call under the same device/dtype;
 - CPU vs GPU absolute throughput only when the workload and artifacts are otherwise matched.
 
-The current reference GPU runtime returns target logits to CPU because the existing exact verifier and calibration code consume NumPy arrays. That transfer cost is intentionally included. A future fully CUDA-native verifier could improve absolute GPU throughput further, but would be a different implementation condition.
+The optimized verifier transfers greedy token IDs. The independent reference still computes
+the full projection, then transfers only the last vocabulary row for NumPy argmax.

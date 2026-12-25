@@ -241,6 +241,8 @@ def _benchmark_namespace(args: argparse.Namespace) -> argparse.Namespace:
         bmobs_temperature=0.35,
         cpu_threads=int(args.cpu_threads),
         dtype=args.dtype,
+        gpus=args.gpus,
+        no_fp32_retry=args.no_fp32_retry,
     )
 
 
@@ -248,6 +250,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Zero-install DFlash Mini Lab GPU runner: download artifacts, verify CUDA, run All-14"
     )
+    p.add_argument("--gpus", help="all or comma-separated visible indices, e.g. 0,1. Default: one GPU")
+    p.add_argument("--no-fp32-retry", action="store_true", help="Fail on exactness errors without a full strict FP32 retry")
     p.add_argument("--tune", action="store_true", help="Choose verification widths on separate calibration prompts")
     p.add_argument("--tuning-repeats", type=int, default=2)
     p.add_argument("--artifact-dir", default="gpu-artifacts")
@@ -300,7 +304,9 @@ def main() -> None:
         json.dumps(
             {
                 "winner": data["winner"],
-                "device": data.get("device", {}),
+                "devices": data["devices"],
+                "attempts": data["attempts"],
+                "benchmark_wall_seconds": data["benchmark_wall_seconds"],
                 "output_dir": str(Path(args.output_dir).resolve()),
                 "summary": data["summary"],
             },

@@ -10,7 +10,9 @@ import time
 
 import numpy as np
 
-from .lfm_verification import trim_proposal, verify_draft as _verify
+from .lfm_verification import (
+    ExactnessError, first_mismatch, greedy_reference, trim_proposal, verify_draft as _verify,
+)
 
 from .lfm_benchmark import LABELS, RealDecodeStats, _read_prompts, run_real_benchmark
 from .lfm_runtime import LfmReferenceRuntime
@@ -141,23 +143,26 @@ def calibrate_act(
     thresholds: tuple[float, ...] = ACT_THRESHOLDS,
 ) -> tuple[float, list[dict]]:
     rows: list[dict] = []
+    # The oracle is independent of the draft threshold. Compute it once per prompt.
+    references = []
+    for prompt in prompts:
+        ids = runtime.encode(prompt)
+        ref = greedy_reference(runtime, ids, tokens)
+        references.append((ids, ref))
+    mismatch = None
     for threshold in thresholds:
         times: list[float] = []
         acceptances: list[float] = []
         verified: list[float] = []
         exact_flags: list[bool] = []
-        for prompt in prompts:
-            ids = runtime.encode(prompt)
-            # Calibration reference is intentionally outside the benchmark prompts.
-            ref = np.asarray(ids, dtype=np.int64).copy()
-            for _ in range(int(tokens)):
-                logits = runtime.target_logits(ref)
-                ref = np.append(ref, int(np.argmax(logits[-1])))
+        for index, (ids, ref) in enumerate(references):
             out, stats, meta = dflash7_decode(runtime, ids, int(tokens), margin_threshold=float(threshold))
             times.append(float(stats.wall_seconds))
             acceptances.append(float(stats.acceptance_rate))
             verified.append(float(meta["act_mean_verified_drafts_per_block"]))
             exact_flags.append(bool(np.array_equal(out, ref)))
+            if not exact_flags[-1] and mismatch is None:
+                mismatch = f"threshold {threshold}, prompt {index}, {first_mismatch(ref, out, len(ids))}"
         total_tokens = int(tokens) * len(prompts)
         wall = float(sum(times))
         rows.append(
@@ -171,7 +176,7 @@ def calibrate_act(
         )
     valid = [r for r in rows if r["all_exact"]]
     if not valid:
-        raise RuntimeError("No exact DFlash7-ACT calibration setting")
+        raise ExactnessError(f"No exact DFlash7-ACT calibration setting ({mismatch})")
     best = max(valid, key=lambda r: r["tokens_per_second"])
     return float(best["threshold"]), rows
 

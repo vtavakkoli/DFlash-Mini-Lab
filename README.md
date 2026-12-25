@@ -52,7 +52,13 @@ python run_gpu.py --smoke
 python run_gpu.py --download-only
 python run_gpu.py --check-only
 python run_gpu.py --refresh-artifacts
+python run_gpu.py --gpus all --dtype float32 --tune --cpu-threads 1
 ```
+
+Use [parallel GPU benchmarks](docs/gpu.md#parallel-benchmarks) to distribute
+prompt/repeat pairs across visible GPUs. Each pair keeps all 15 methods together.
+If FP16 or BF16 fails exactness, the GPU runner retries the whole comparison once
+in strict FP32 and records both attempts. Use `--no-fp32-retry` to disable this.
 
 To tune each speculative method's verification length on your hardware:
 

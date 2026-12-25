@@ -78,12 +78,12 @@ class LfmGpuRuntime(LfmDSparkRuntime):
             **kwargs,
         )
 
-        index = int(os.getenv("CUDA_DEVICE", str(0 if cuda_device is None else cuda_device)))
+        index = int(os.getenv("CUDA_DEVICE", "0")) if cuda_device is None else int(cuda_device)
         if index < 0 or index >= torch.cuda.device_count():
             raise RuntimeError(f"CUDA device index {index} is invalid; found {torch.cuda.device_count()} device(s)")
         self.device = torch.device(f"cuda:{index}")
 
-        dtype_name = str(os.getenv("LFM_GPU_DTYPE", dtype)).lower()
+        dtype_name = str(dtype).lower()  # CLI defaults already honor LFM_GPU_DTYPE
         dtype_map = {
             "float16": torch.float16,
             "fp16": torch.float16,
@@ -102,9 +102,15 @@ class LfmGpuRuntime(LfmDSparkRuntime):
         self.gpu_dtype = dtype_map[dtype_name]
 
         torch.cuda.set_device(self.device)
-        torch.set_float32_matmul_precision("high")
-        if os.getenv("LFM_ALLOW_TF32", "1") not in {"0", "false", "False"}:
-            torch.backends.cuda.matmul.allow_tf32 = True
+        # A retry must really be FP32, including convolutions. TF32 and
+        # reduced-precision reductions can change near-tied greedy IDs.
+        tf32 = self.gpu_dtype != torch.float32 and os.getenv("LFM_ALLOW_TF32", "1").lower() not in {"0", "false"}
+        torch.set_float32_matmul_precision("high" if tf32 else "highest")
+        torch.backends.cudnn.allow_tf32 = tf32
+        torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
+        torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+        if self.gpu_dtype == torch.float32:
+            self.target.set_attn_implementation("eager")
 
         # Target dominates runtime, so it is the primary CUDA resident.
         self.target.to(device=self.device, dtype=self.gpu_dtype)
@@ -133,6 +139,8 @@ class LfmGpuRuntime(LfmDSparkRuntime):
             "compute_capability": f"{props.major}.{props.minor}",
             "total_memory_bytes": int(props.total_memory),
             "target_dtype": self.gpu_dtype_name,
+            "allow_tf32": tf32,
+            "attention": getattr(self.target.config, "_attn_implementation", None),
             "torch_version": torch.__version__,
             "torch_cuda_version": torch.version.cuda,
             "cudnn_version": int(torch.backends.cudnn.version() or 0),
@@ -150,6 +158,13 @@ class LfmGpuRuntime(LfmDSparkRuntime):
         out = self.target(input_ids=ids, use_cache=False, return_dict=True)
         # The copy synchronizes CUDA, so existing wall-clock timing remains valid.
         return out.logits[0].float().cpu().numpy()
+
+    @torch.inference_mode()
+    def reference_last_logits(self, input_ids: np.ndarray) -> np.ndarray:
+        # Keep the independent full projection, including its original shape.
+        ids = torch.as_tensor(input_ids, dtype=torch.long, device=self.device).unsqueeze(0)
+        out = self.target(input_ids=ids, use_cache=False, return_dict=True)
+        return out.logits[0, -1].float().cpu().numpy()
 
     @torch.inference_mode()
     def context_features(self, input_ids: np.ndarray) -> np.ndarray:

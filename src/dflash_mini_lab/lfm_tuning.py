@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .lfm_verification import ExactnessError, greedy_reference
+
 
 def calibrate_verify_widths(runtime, prompts, methods, run_method, *, tokens: int, repeats: int = 2):
     """Choose a measured width for each speculative method on this backend.
@@ -18,13 +20,7 @@ def calibrate_verify_widths(runtime, prompts, methods, run_method, *, tokens: in
         raise ValueError("runtime block_size must be positive")
     widths = sorted({min(n, block) for n in (1, 2, 4, block)})
     encoded = [runtime.encode(prompt) for prompt in prompts]
-    references = []
-    for ids in encoded:
-        seq = ids.copy()
-        for _ in range(tokens):
-            # Independent full-logit reference, never the optimized verifier.
-            seq = np.append(seq, int(np.argmax(runtime.target_logits(seq)[-1])))
-        references.append(seq)
+    references = [greedy_reference(runtime, ids, tokens) for ids in encoded]
 
     selected, trials = {}, {}
     previous = getattr(runtime, "max_verify_tokens", 0)
@@ -58,7 +54,7 @@ def calibrate_verify_widths(runtime, prompts, methods, run_method, *, tokens: in
                 })
             valid = [candidate for candidate in candidates if candidate["all_exact"]]
             if not valid:
-                raise RuntimeError(f"No exact verification width for {method}")
+                raise ExactnessError(f"No exact verification width for {method}")
             best = max(valid, key=lambda candidate: (candidate["tokens_per_second"], -candidate["verify_width"]))
             selected[method] = best["verify_width"]
             trials[method] = candidates

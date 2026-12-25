@@ -10,6 +10,28 @@ import time
 import numpy as np
 
 
+class ExactnessError(RuntimeError):
+    """No eligible configuration reproduced independent greedy decoding."""
+
+
+def first_mismatch(reference, output, prompt_length):
+    """Describe the first different generated ID, including truncated outputs."""
+    for i, (expected, actual) in enumerate(zip(reference, output)):
+        if expected != actual:
+            return f"generation offset {i - prompt_length}, expected ID {expected}, got {actual}"
+    return f"sequence length expected {len(reference)}, got {len(output)}"
+
+
+def greedy_reference(runtime, ids, tokens):
+    """Independent full projection, without a host copy of every CUDA logit."""
+    seq = np.asarray(ids, dtype=np.int64).copy()
+    last = getattr(runtime, "reference_last_logits", None)
+    for _ in range(tokens):
+        logits = last(seq) if last is not None else runtime.target_logits(seq)[-1]
+        seq = np.append(seq, int(np.argmax(logits)))
+    return seq
+
+
 def target_token_ids(runtime, input_ids: np.ndarray, start: int) -> np.ndarray:
     """Return greedy IDs for a suffix, reducing on the target's own device."""
     fast = getattr(runtime, "target_greedy_tokens", None)

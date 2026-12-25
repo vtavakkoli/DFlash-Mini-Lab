@@ -9,7 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .lfm_verification import trim_proposal, verify_draft as _verify
+from .lfm_verification import (
+    ExactnessError, greedy_reference, trim_proposal, verify_draft as _verify,
+)
 
 from .lfm_benchmark import RealDecodeStats, _read_prompts
 from .lfm_dspark import LfmDSparkRuntime, confidence_verify_length
@@ -27,11 +29,7 @@ DSPARK_FLOORS = (0.0, 0.05, 0.10, 0.20, 0.35, 0.50, 0.70)
 
 
 def _greedy_reference(runtime: LfmDSparkRuntime, ids: np.ndarray, tokens: int) -> np.ndarray:
-    seq = np.asarray(ids, dtype=np.int64).copy()
-    for _ in range(int(tokens)):
-        logits = runtime.target_logits(seq)
-        seq = np.append(seq, int(np.argmax(logits[-1])))
-    return seq
+    return greedy_reference(runtime, ids, tokens)
 
 
 
@@ -107,7 +105,7 @@ def calibrate_dspark(runtime: LfmDSparkRuntime, prompts: list[str], *, tokens: i
             row = stats.to_dict(); row.update(meta); row["exact_match"] = bool(np.array_equal(out, references[p])); rows.append(row)
         agg = _aggregate_trials(rows, tokens); agg["survival_floor"] = float(floor); candidates.append(agg)
     valid = [x for x in candidates if x["all_exact"]]
-    if not valid: raise RuntimeError("No exact DSpark-Lite calibration setting")
+    if not valid: raise ExactnessError("No exact DSpark-Lite calibration setting")
     best = max(valid, key=lambda x: (x["tokens_per_second"], -x["mean_target_forward_passes"]))
     return float(best["survival_floor"]), candidates
 
@@ -130,7 +128,7 @@ def calibrate_v10(runtime: LfmDSparkRuntime, prompts: list[str], *, tokens: int)
     stage1_valid = [x for x in stage1 if x["all_exact"]]; stage1_valid.sort(key=lambda x: x["tokens_per_second"], reverse=True)
     survivor_keys = {x["config_key"] for x in stage1_valid[: plan["survivors"]]}; survivors = [cfg for cfg in grid if config_key(cfg) in survivor_keys]
     stage2 = _eval_v10_configs(runtime, prompts, references, survivors, tokens); valid = [x for x in stage2 if x["all_exact"]]
-    if not valid: raise RuntimeError("No exact V10 calibration setting")
+    if not valid: raise ExactnessError("No exact V10 calibration setting")
     best = max(valid, key=lambda x: (x["tokens_per_second"], -x["mean_candidate_scores"])); selected = next(cfg for cfg in survivors if config_key(cfg) == best["config_key"])
     return selected, {"plan": plan, "stage1": stage1, "stage2": stage2, "selected": best}
 
