@@ -125,24 +125,40 @@ def main():
         p.error("positive lengths, widths and repeats required")
     device=torch.device("cuda",a.gpu)
     torch.backends.cuda.matmul.allow_tf32=False
+    print(f"[GPU {a.gpu}] Loading {a.model} ({a.dtype})", flush=True)
     tokenizer=AutoTokenizer.from_pretrained(a.model)
     model=AutoModelForCausalLM.from_pretrained(a.model,dtype=getattr(torch,a.dtype)).to(device).eval()
     def encode(s):
         return tokenizer(s,return_tensors="pt").input_ids.to(device)
     drafter=Drafter()
-    for prompt in TRAIN:
+    total = len(TRAIN)*a.train_tokens + len(PROMPTS)*(a.tokens + len([1]+a.widths)*(min(8,a.tokens)+a.repeats*a.tokens))
+    done = 0
+    started = time.monotonic()
+    def progress(label, tokens=0):
+        nonlocal done
+        done += tokens
+        elapsed = time.monotonic()-started
+        eta = elapsed*(total-done)/done if done else None
+        remaining = time.strftime("%H:%M:%S", time.gmtime(eta)) if eta is not None else "estimating"
+        print(f"[GPU {a.gpu}] {done/total:6.2%} | {label} | elapsed={elapsed:.1f}s | ETA={remaining}", flush=True)
+    progress("Training started")
+    for ti, prompt in enumerate(TRAIN, 1):
         ids=encode(prompt)
         tokens,_=run(model,ids,a.train_tokens)
         drafter.observe(ids[0].tolist()+tokens)
+        progress(f"Training {ti}/{len(TRAIN)}", a.train_tokens)
     rows=[]
-    for prompt in PROMPTS:
+    for pi, prompt in enumerate(PROMPTS, 1):
         ids=encode(prompt)
         reference,_=run(model,ids,a.tokens)
+        progress(f"Prompt {pi}/{len(PROMPTS)} reference", a.tokens)
         for width in [1]+a.widths:
             run(model,ids,min(8,a.tokens),drafter if width>1 else None,width)
+            progress(f"Prompt {pi}/{len(PROMPTS)} width={width} warmup", min(8,a.tokens))
             for repeat in range(a.repeats):
                 output,metrics=run(model,ids,a.tokens,drafter if width>1 else None,width)
                 exact=output==reference
+                progress(f"Prompt {pi}/{len(PROMPTS)} width={width} repeat={repeat+1}/{a.repeats} | {metrics['tokens_per_second']:.2f} t/s | exact={exact}", a.tokens)
                 rows.append(dict(prompt=prompt,width=width,repeat=repeat,exact=exact,**metrics))
                 if not exact:
                     with open(a.output,"w") as f: json.dump(rows,f,indent=2)
