@@ -1,11 +1,82 @@
+<div align="center">
+
 # DFlash Mini Lab
 
-A reproducible **LFM2.5 speculative-decoding research lab** centered on one target: `LiquidAI/LFM2.5-350M-Base`.
+### Exact speculative decoding · Hybrid language models · Reproducible benchmarks
 
-The canonical published study compares **14 speculative mechanisms** plus normal greedy decoding on CPU. Separate Docker Compose CPU and GPU paths run the same All-14 method logic with exact greedy verification.
+[![License: MIT](https://img.shields.io/badge/License-MIT-2563eb?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+
+[![Benchmark dashboard](https://img.shields.io/badge/Benchmark-Live_dashboard-7c3aed?style=for-the-badge)](https://vtavakkoli.github.io/DFlash-Mini-Lab/)
+[![Qwen V15](https://img.shields.io/badge/Qwen_V15-2.846%C3%97_observed_speedup-15803d?style=for-the-badge)](#qwen-v15--experimental-gpu-track)
+[![Exactness](https://img.shields.io/badge/Observed_token_agreement-100%25-15803d?style=for-the-badge)](#qwen-v15--experimental-gpu-track)
+
+[Quick start](#zero-install-local-runners) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+
+</div>
+
+---
+
+DFlash Mini Lab is an independent research laboratory for speculative decoding, exact greedy verification and hybrid-state inference. It contains two distinct experimental tracks:
+
+| Track | Target model | Scope |
+|---|---|---|
+| **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
+| **Experimental V15** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
 
 > [!IMPORTANT]
-> DFlash3 through DFlash14 are experimental DFlash Mini Lab variants and are not upstream official DFlash releases.
+> This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V15 — experimental GPU track
+
+<table>
+<tr><th>256 tokens</th><th>512 tokens</th><th>Observed agreement</th></tr>
+<tr><td><strong>2.207×</strong><br>117.77 tokens/s</td><td><strong>2.846×</strong><br>147.78 tokens/s</td><td><strong>100%</strong><br>Across tested widths</td></tr>
+</table>
+
+Preliminary measurements on NVIDIA A30 GPUs, FP32, six evaluation prompts, 1024 teacher tokens per training prompt. Speedup is relative to the matched cached greedy baseline; throughput is the median across prompt/repeat runs.
+
+| Block width | 256 tokens (5 repeats) | 512 tokens (3 repeats) |
+|---:|---:|---:|
+| 1 (baseline) | 53.37 t/s | 51.93 t/s |
+| 8 | 1.421× | 1.582× |
+| 12 | 1.766× | — |
+| 16 | 2.028× | 2.440× |
+| 24 | 2.145× | 2.668× |
+| **32** | **2.207×** | **2.846×** |
+
+```mermaid
+flowchart LR
+    A[Token history] --> B[Confidence-gated n-grams]
+    A --> C[Local repeated spans]
+    B --> D[Draft block]
+    C --> D
+    D --> E[Snapshot hybrid cache]
+    E --> F[Target verification]
+    F --> G{Full acceptance?}
+    G -->|Yes| H[Commit trial state]
+    G -->|No| I[Replay accepted prefix]
+    I --> H
+    H --> A
+```
+
+Reproduce the 512-token experiment in a Python environment with CUDA-enabled PyTorch and compatible Transformers:
+
+```bash
+python -u run_qwen_v15.py --gpu 0 --dtype float32 \
+  --tokens 512 --train-tokens 1024 --widths 8 16 24 32 \
+  --repeats 3 --output qwen-v15-long-fp32.json
+```
+
+The runner reports progress, estimated remaining time, per-run throughput and exactness. See [the V15 implementation](run_qwen_v15.py).
+
+> [!NOTE]
+> These are preliminary fixed-length results, not a general speedup guarantee. Generation does not stop at EOS, and repeated-span drafting can benefit from repetitive outputs. Independent EOS-aware evaluation, stronger baselines and lower-precision correctness remain open work. The original measurements were supplied as benchmark logs; raw reports are not linked here.
+
+## Canonical LFM2.5 track
 
 ## Canonical CPU result page
 
@@ -243,6 +314,8 @@ See [`docs/version13-14.md`](docs/version13-14.md).
 
 ## Benchmark discipline
 
+The following protocol describes the canonical LFM All-14 track, not the experimental Qwen V15 runner.
+
 1. **One target model:** LFM2.5-350M-Base.
 2. **Held-out benchmark prompts:** benchmark prompts are not used to fit V12 or V14.
 3. **Separate calibration prompts:** ACT, V9, V10 and V11 calibrate outside the benchmark workload; V13 reuses V10.
@@ -261,6 +334,7 @@ Dockerfile.gpu                              zero-install CUDA image
 docker-compose.yml                          test-cpu + test-gpu profiles
 run_cpu.py                                  zero-install CPU runner
 run_gpu.py                                  zero-install GPU runner + artifact downloader
+run_qwen_v15.py                             experimental Qwen GPU benchmark
 src/dflash_mini_lab/lfm_runtime.py          CPU LFM2.5 reference runtime
 src/dflash_mini_lab/lfm_gpu_runtime.py      CUDA target + DFlash drafter runtime
 src/dflash_mini_lab/lfm_gpu_check.py        CUDA capability/matmul verification
