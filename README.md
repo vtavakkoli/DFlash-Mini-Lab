@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,107 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V25** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
+| **Experimental V15–V26** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V26 — Prefix-Survival Speculative Decoding
+
+V25 improved held-out accepted-prefix length but the expensive causal drafter
+and target verification limited its end-to-end benefit. V26 retains the
+original model, exact greedy reference and V25 source code. It separates
+predictor quality from runtime savings and adds matched ablation controls.
+
+| Version | Implementation | Evidence gate |
+|---|---|---|
+| V26.0 | Per-phase wall-clock ledger: target prefill/greedy, routing, proposal, snapshot, verification, replay, checkpoint restoration and residual overhead | CUDA-event and block-width reports; optional synchronized diagnostic timings are ineligible for speed claims |
+| V26.1 | Teacher-forced prefix probability objective and free-running at-risk loss; teacher hidden/logit supervision | Compare to retrained V25 causal control on the same corpus |
+| V26.2 | Triton intermediate recurrent-state recording on a disposable hybrid cache; restore accepted state, crop KV/convolution history | All forced rejection positions, two calibration inputs, continuation and hidden-state checks; original transaction fallback |
+| V26.3 | Folded input gates, fused GRU update and fixed-horizon CUDA graphs for the drafter | Identical proposed IDs and close confidence on calibration, at least 2% p90 gain vs eager; no target graph claim |
+| V26.4 | Cheap context/anchor gate and rejection cooldown, before paying for the proposal | Hardware cost table; bypass ablation |
+| V26.5 | Shared frozen shortlist rows of the actual teacher LM head, trainable student hidden mapping and OOV head | Matched independent vocabulary head; checkpoint pins the target revision |
+| V26.6 | Confidence-adaptive horizon, calibrated verification costs and free-running prefix survival | Fixed-horizon ablation; log actual horizons and accepted lengths |
+| V26.7 | Larger versioned synthetic natural-language teacher corpus and optional local document-grouped JSONL | Topic/document-disjoint splits, normalized deduplication, separate confirmation and corpus hashes |
+| V26.8 | FastEval-50, generation/long/legacy, retrieval-free ablations and independent 50-prompt confirmation | Exact token IDs, zero regressions, matched checkpoint hash, paired topic-cluster interval over two repeats |
+
+For a horizon of H, training rewards the expected accepted-prefix surrogate
+`sum_j product_{i<=j} p_i(y_i)` along the teacher-forced trajectory. The
+free-running task includes the first mismatch but masks the unreachable suffix,
+rather than treating incorrect-prefix continuations as correct predictions.
+At inference, the gate, measured p90 proposal cost, calibrated hazards and
+profiled verifier modes determine whether to speculate and how far.
+
+Prefix checkpointing adds temporary recurrent state storage, bounded by
+`--checkpoint-budget-mb` (256 MiB by default). It only supports recognized
+hybrid cache contracts with convolution past recording and append-only KV.
+Unsupported or numerically failing widths are excluded; runtime contract
+failures fall back to V24 transactional verification without committing the
+failed trial. CUDA graph capture is batch-1 and drafter-only; CSR/COO capture is
+disabled, while dense and native packed paths are tested. Fusion can allocate
+extra precomputed tables, reported in each worker's proposal profile. None of
+these experimental paths is assumed faster merely because it exists.
+
+### Run V26 on the GPU cluster
+
+Start with the smoke check, which evaluates two prompts per selected suite:
+
+```bash
+git pull origin main
+mkdir -p logs
+RUN=logs/v26-smoke-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_all.py \
+  --gpus auto --mode smoke --dtype float32 --latent-only \
+  --gpu-idle-grace 60 --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+```
+
+If all smoke jobs pass, start the larger screening run. It evaluates
+FastEval-50, Generation-10, a retrieval-free Generation-10 and component
+ablations; training and profiling can run concurrently.
+
+```bash
+RUN=logs/v26-screen-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_all.py \
+  --gpus auto --mode full --stage screen --dtype float32 \
+  --teacher-tokens 131072 --train-steps 2000 --finetune-steps 1000 \
+  --calibration-steps 300 --min-validation-examples 2000 \
+  --shortlist 8192 --block 8 --dim 192 --batch-size 32 \
+  --latent-only --gpu-idle-grace 60 --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+```
+
+Optional: append `--corpus-file /path/to/documents.jsonl` to training. Each line
+is a JSON string or object such as
+`{"document_id":"doc-1","text":"A natural-language continuation prompt."}`.
+Provide enough distinct documents for all three splits. The built-in data are
+synthetic prompts followed by teacher-generated continuations; external
+human-authored training data are not automatically downloaded.
+
+```bash
+tail -f "$RUN-launch.log"
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v26_results.py '$RUN'"
+```
+
+After reviewing screening, reuse that exact checkpoint for confirmation:
+
+```bash
+SCREEN="$RUN"
+RUN=logs/v26-confirm-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_all.py \
+  --gpus auto --mode full --stage full --dtype float32 \
+  --reuse-trained-checkpoint "$SCREEN/v26-latent.pt" \
+  --latent-only --confirmation-repeats 2 --gpu-idle-grace 60 \
+  --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+```
+
+Read the JSON data and per-worker CUDA, checkpoint and proposal profiles as
+well as the summary. `v26_adaptive` is the prespecified primary method;
+`v26_greedy` is the matched optimized greedy control. A 2× claim requires a
+matching FastEval-50 accuracy pass, complete independent confirmation with
+exact IDs and actual speculative contribution, and a lower paired 95%
+interval of at least 2× against optimized greedy. The report retains slow
+methods and disabled paths. A separate `--sync-phases` run measures synchronized
+phase costs (diagnostic only). No V26 GPU result or 2× speedup is claimed
+before cluster execution.
 
 ## V25 — Causal Spectral Multi-Token Prediction
 
