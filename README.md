@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,114 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V23.4** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
+| **Experimental V15–V24** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V24 — Verifier-aware direct spectral speculation
+
+V23.4 reached 96.22% initial vocabulary spectral energy retention and 71.88%
+context energy retention in the full 32,768-token teacher experiment, but its
+CSR representation was larger than dense FP32 at runtime. In the latent-only
+Generation-50 experiment it accepted only 18/150 draft tokens; all 50
+speculative blocks required replay. Verification and replay consumed about
+97% of speculative round time. The 3.13x legacy speedup was attributable to
+retrieval, not the spectral drafter.
+
+V24 changes the entire decode path, with separate measurable stages:
+
+| Version | Implemented | Controls and limitations |
+|---|---|---|
+| V24.0 | Per-GPU cache/verification/replay profile by context length, block width, rejection position, strategy | Genuine sequential reference, injected wrong candidates, continuation check; report median and p90 |
+| V24.1 | Full-block, anchor-first, chunk-2 and chunk-4 transactions | Commit complete verified chunks; replay only failed chunk's accepted prefix; boundary rejection requires no replay; no recurrent state crop |
+| V24.2 | Direct one-pass future-token heads, hard-label and temperature-soft teacher distillation | Train/calibration/validation split by topic; top-k in-shortlist teacher mass plus residual class, not renormalized top-k; no target weight updates |
+| V24.3 | Hardware-calibrated width/strategy selection and greedy fallback | Conservative measured costs, calibrated prefix survival, online retrieval updates and bounded optional diagnostic probes |
+| V24.4 | V23.4 independent tile top-K DCT applied to direct model context and vocabulary projections | Common dense KD initialization, matched additional fine-tuning, sparse COO training / cached CSR/COO inference; no fused/native INT4 kernel |
+| V24.5 | Cached greedy, optimized greedy, V19/V20, hard/direct KD/full-replay/sparse comparisons | Independent 50-prompt confirmation on ten disjoint topics, two repeats by default, prompt/topic-cluster bootstrap and exact token audit |
+
+For a candidate of length k (excluding the target-known anchor), let S(j)
+be the predicted probability that its first j tokens agree with the target.
+The expected committed count is 1 + sum(S(j)); P(A=j)=S(j)-S(j+1), with
+S(0)=1 and S(k+1)=0. The controller sums the measured p90 costs of each
+possible acceptance outcome, adds proposal cost and selects a profitable
+width and cache strategy, or takes a greedy step. The per-worker proposal
+latency is measured on a stored calibration input. Unmeasured rejection
+positions use the slower neighboring profile measurement, and context
+lengths above the profile use the worst measured context. These are
+heuristics, not guaranteed runtime bounds. The controller may abstain on
+all candidates when no profitable verifier configuration exists.
+
+Full-block and chunked transactions use the existing selective cache
+snapshot preflight (falling back to full copies). For Qwen hybrid state,
+partial commits are exact *whole-chunk* commits rather than KV-only crop:
+each boundary token is validated using the preceding chunk's last logit.
+A rejected partial chunk is discarded and its accepted prefix replayed from
+the last committed state. This technique can reduce replay length or avoid
+replay entirely at a boundary, but extra forward calls may outweigh savings.
+The profile disables any width/strategy where the committed prefix or
+subsequent two sequential tokens differ from the reference; every timed
+evaluation still audits the complete output. It does not prove equivalence
+on unseen prompts, and an exactness failure makes the result ineligible.
+
+The original cached greedy implementation is reported for historical
+comparison. V24 also measures an optimized greedy control with the same
+target wrapper; optional last-logit truncation is used only when the model
+signature exposes it and a disposable continuation check passes. The
+headline V24 confirmation requires exactness, no regressions, positive
+accepted tokens, no forced probes, two repeats on all 50 held-out prompts,
+and a lower paired bootstrap interval above 1x against optimized greedy
+(2x for a 2x confirmation). This establishes an overall hybrid speedup only,
+not necessarily a sparse-drafter contribution. A spectral increment claim
+additionally requires a retrieval-free comparison against V24 dense with
+positive direct acceptance and no forced probes. Bootstrap intervals
+cluster repeated prompts by topic on independent confirmation; they are
+descriptive and not broad population guarantees.
+
+### CUDA quick start
+
+```bash
+# Integration check, separate run directory.
+python -u run_qwen_v24_all.py --gpus auto --mode smoke \
+  --suites fast generation confirmation --latent-only --gpu-idle-grace 60
+
+# Full matched experiment. Profile each worker GPU independently.
+python -u run_qwen_v24_all.py --gpus auto --mode full \
+  --teacher-tokens 32768 --train-steps 1000 --finetune-steps 1000 \
+  --calibration-steps 300 --min-validation-examples 2000 \
+  --block 8 --dim 192 --batch-size 32 --teacher-topk 32 \
+  --temperature 2 --kd-weight 0.5 --spectral-block 8 --spectral-rank 4 \
+  --suites fast generation long legacy confirmation --confirmation-repeats 2 \
+  --latent-only --gpu-idle-grace 60
+```
+
+Profile alone (no teacher collection or training):
+
+```bash
+python -u run_qwen_v24.py --gpu 6 --profile-only \
+  --profile-widths 2 3 4 5 6 7 8 9 16 32 64 128 \
+  --profile-contexts 64 512 2048 --profile-repeats 2 \
+  --output logs/v24-profile-gpu6.json
+```
+
+The train job profiles first, then creates `v24-latent.pt`, a metrics JSON
+and a profile JSON. The shared launcher schedules six dependent evaluation
+jobs on idle allocated GPUs (when `--latent-only` is set), writes
+`status.json`, individual progress logs and incremental JSONs. Each worker
+measures its own verifier and proposal costs before timing tests. The
+latent-only job includes one optional explicitly labeled neural diagnostic
+probe per question (set `--diagnostic-probes 0` for a no-forced-probe
+ablation); it is not eligible as independent confirmation. V19 and V20
+comparison controls use the same V24 train-only n-gram corpus; they are
+not identical to historical V19/V20 checkpoint results. Existing V23
+checkpoints are incompatible with V24. A successful V24 checkpoint can be
+reused with `--reuse-trained-checkpoint PATH`.
+
+See [verification](qwen_v24_verify.py), [direct model](qwen_v24_direct.py),
+[training](qwen_v24_train.py), [controller](qwen_v24_decode.py),
+[runner](run_qwen_v24.py), [launcher](run_qwen_v24_all.py) and
+[tests](tests/test_qwen_v24.py). CUDA performance remains to be measured;
+the pure simulated hybrid-cache tests establish transaction semantics only.
 
 ## V23.4 — Block-adaptive sparse spectral computation
 
