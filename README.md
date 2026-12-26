@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,102 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V24** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
+| **Experimental V15–V25** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V25 — Causal Spectral Multi-Token Prediction
+
+V25 tests the predictor and target execution path independently. V24 showed
+that short speculative blocks were much more expensive than a cached greedy
+step, while the direct parallel heads rarely produced useful accepted prefixes.
+V25 therefore changes both the sequence model and the actual GPU kernels.
+The original target weights, greedy reference, and V24 implementation are
+unchanged.
+
+| Version | Implementation | Validation |
+|---|---|---|
+| V25.0 | CUDA-event and wall-clock measurements for single versus block cached target execution; optional PyTorch Chrome kernel trace | Two calibration texts per context; multiple widths and continuation checks |
+| V25.1 | Experimental Triton FP32-state gated-delta recurrent kernel for short cached blocks, plus Qwen recurrent callable alternative | Only dispatch if exact token checks and ≥5% wall gain at every sampled context/seed for a width; transactional profile must also pass; original path otherwise |
+| V25.2 | GRU state conditioned on target hidden state, known anchor, and each preceding student prediction | Matched parallel control; scheduled sampling followed by free-running fine-tuning |
+| V25.3 | Prefix-weighted hard labels, coarse teacher-logit KD, and aligned cosine hidden-state distillation | Causal logit-only vs hidden+logit ablation; future teacher states used exclusively as loss targets |
+| V25.4 | Versioned synthetic teacher corpus with 120+ topics and 16 formats, topic-disjoint train/calibration/validation and 50 separate confirmation prompts | Default runner budget 65,536 tokens; train-only vocabulary and retriever |
+| V25.5 | Native packed int8 coefficient/index/FP32 scale Triton spectral operator | No expanded CSR or dense reconstructed weights in packed layers; compares identical QAT weights with CSR; actual runtime numerical/proposal preflight |
+| V25.6 | FastEval-50, generation/long/legacy, independent topic-cluster confirmation and retrieval-free ablations | Exact IDs, zero regressions, ≥2 repeats, lower paired 95% interval against optimized greedy; matched checkpoint SHA-256 |
+
+A causal rollout uses the teacher's hidden state **before** the known anchor
+to initialize the student. At future offset j the student observes the
+previous token prediction, computes recurrent state and emits a distribution.
+Only supervised training can substitute a preceding ground-truth token.
+The future hidden-state regression target corresponds to the target state
+predicting that same future token. Evaluation always uses free-running
+predictions. The model learns only a drafter, not a new target LLM.
+
+The recurrent operator implements the gated-delta update with cached state
+held in FP32, processing Qwen's short cached blocks without the chunked
+triangular solve. It does not modify Qwen's convolution or attention cache,
+nor implement arbitrary recurrent-cache cropping. V24's transactional
+snapshot/whole-chunk commit/partial-replay strategy still protects rejected
+trials. Finite preflight is not a proof of exactness, so every generated
+sequence is audited against original cached greedy. Unsupported CUDA,
+Triton, model geometry, numerical mismatches, or non-profitable kernel
+widths retain the original verifier. The Qwen native recurrent callable
+may itself use a PyTorch fallback depending on the installed stack.
+
+The packed spectral kernel performs input DCT, packed sparse spectral
+reduction, and inverse output DCT without reconstructing the weight
+matrix. Codes are stored in int8 but scaled and accumulated in FP32;
+this is **not** an INT8 tensor-core or INT4 arithmetic performance claim.
+Unavailable or mismatching packed implementations are omitted, not
+reported as packed successes. Dense parallel, causal logit-only, causal
+hidden+logit, causal CSR and packed causal are distinct controls.
+
+### Staged CUDA experiments
+
+Run the integration check first, then a larger screen. The idle-GPU launcher
+honors the visible allocation and never terminates existing jobs. The
+training job and standalone profiler can run concurrently; subsequent
+evaluation workers share the trained checkpoint but profile their own GPU.
+
+```bash
+python -u run_qwen_v25_all.py --gpus auto --mode smoke --latent-only --trace-cuda
+
+python -u run_qwen_v25_all.py --gpus auto --mode full --stage screen \
+  --teacher-tokens 65536 --train-steps 2000 --finetune-steps 1000 \
+  --calibration-steps 300 --min-validation-examples 2000 \
+  --block 8 --dim 192 --batch-size 32 --latent-only --gpu-idle-grace 60
+
+python check_qwen_v25_results.py logs/v25-SCREEN-RUN
+```
+
+The screen runs FastEval-50 and ten generation prompts; the optional
+retrieval-free run isolates neural acceptance. After checking exactness,
+held-out prefix length, proposal latency and target profiling, explicitly
+start the larger independent confirmation without retraining:
+
+```bash
+python -u run_qwen_v25_all.py --gpus auto --mode full --stage full \
+  --reuse-trained-checkpoint logs/v25-SCREEN-RUN/v25-latent.pt \
+  --confirmation-repeats 2 --latent-only --gpu-idle-grace 60
+
+python check_qwen_v25_results.py logs/v25-SCREEN-RUN logs/v25-CONFIRMATION-RUN
+```
+
+Use the same dtype/model and width restrictions as the training checkpoint.
+The fixed independent primary is the dense causal hidden+logit method;
+a packed or recurrent increment is separately measured, never inferred
+from compression alone. A combined speedup can include retrieval. Neural
+increment claims require a retrieval-free comparison and positive direct
+acceptance; kernel increment requires actual dispatch calls. The result
+checker requires a matching FastEval-50 checkpoint and independent
+confirmation before reporting 2x. No observed V25 CUDA speedup has yet
+been established.
+
+Source: [causal predictor](qwen_v25_causal.py), [corpus](qwen_v25_corpus.py),
+[training](qwen_v25_train.py), [kernels](qwen_v25_kernels.py),
+[verifier](qwen_v25_verify.py), [runner](run_qwen_v25.py),
+[launcher](run_qwen_v25_all.py), [tests](tests/test_qwen_v25.py).
 
 ## V24 — Verifier-aware direct spectral speculation
 
@@ -798,4 +890,5 @@ docs/gpu.md                                 GPU local protocol
 ## License
 
 MIT.
+
 
