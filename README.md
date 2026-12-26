@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,64 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V22** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational and CeNN drafters, transactional hybrid-cache verification |
+| **Experimental V15–V23** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V23 — JPEG-inspired spectral weight compression
+
+V23 investigates whether trained drafter weights can be treated as blocks of a 2D numeric array, compressed with a low-frequency **discrete cosine transform (DCT)** and quantization, and multiplied in reduced frequency coordinates. This is inspired by JPEG, but is not a JPEG codec. Weight rows and columns are not pixels; whether low frequencies preserve useful learned structure is an experimental question.
+
+For each weight tile W, the retained spectral coefficients are F = C_out W C_in^T, where C matrices contain the first retained rows of an orthonormal DCT-II basis. With tile-local frequency-weighted symmetric quantization, inference computes:
+
+```text
+z = C_in x
+r = F_quantized z       # reduced block matrix multiplication
+y = C_out^T r + bias    # inverse output transform, crop padded entries
+```
+
+The actual implementation batches the block transforms, multiplies one smaller packed frequency matrix, and never reconstructs the full spatial weight matrix during inference. It stores signed 8-bit coefficient codes (including when fewer quantization bits are selected) and float per-block scales in the checkpoint. A reduced **floating-point** matmul cache is built once on loading. This is not a native integer GEMM; its cache and transform bases occupy memory, and transform/kernel overhead may eliminate a latency gain.
+
+Only the V21 drafter's context projection and vocabulary output projection are compressed. In particular, the vocabulary head retains all output frequencies by default because adjacent token IDs need not have smooth relationships. The Qwen target remains completely uncompressed and is still responsible for verification and replay.
+
+| Variant | Treatment | Training |
+|---|---|---|
+| V21 dense control | Dense projections | Common dense initialization + matched fine-tuning |
+| V23-PTQ | DCT truncation + quantization | Compress final dense control, recalibrate acceptance |
+| V23-QAT | Trainable retained frequency coefficients + straight-through quantization | Common initialization + matched spectral fine-tuning |
+
+The default is an 8x8 tile, four retained input frequencies, four retained context-output frequencies, full vocabulary-output rank, and 8-bit codes. Diagnostics include retained spectral energy and padded Frobenius reconstruction error at projection time, encoded and cached matrix sizes, total checkpoint tensor bytes, proposal latency, and held-out prefix agreement. All controls use the same teacher split, shortlist, target dtype and acceptance verification. No GPU speedup or novelty claim has been established for V23.
+
+### Run V23 on GPU 6 or other idle allocated GPUs
+
+```bash
+python -m unittest discover -s tests -p 'test_qwen_v*.py' -v
+
+# Smoke test (two cases per suite and smaller training budget)
+python -u run_qwen_v23_all.py --gpus 6 --mode smoke --latent-only
+
+# Full matched runs (train once, evaluate FastEval, GenerationEval, Legacy,
+# LongEval and an optional retrieval-disabled ablation)
+python -u run_qwen_v23_all.py --gpus 6 --mode full --latent-only
+```
+
+The launcher checks the allocated physical GPU is idle, does not kill existing jobs, trains the variants once, and reuses the checkpoint. Use `--gpus auto` for all visible idle allocated GPUs. Checkpoint schema is distinct from V21 and V22.
+
+For a focused training and evaluation experiment:
+
+```bash
+python -u run_qwen_v23.py --gpu 6 --dtype float32 --train-only \
+  --teacher-tokens 16384 --train-steps 400 --finetune-steps 400 \
+  --spectral-block 8 --spectral-rank 4 --spectral-bits 8 \
+  --checkpoint logs/v23-spectral.pt
+
+python -u run_qwen_v23.py --gpu 6 --dtype float32 --suite generation \
+  --limit 50 --tokens 256 --reuse-checkpoint --compare-v19 \
+  --checkpoint logs/v23-spectral.pt --output logs/v23-generation50.json
+```
+
+Adjust `--spectral-rank`, `--spectral-bits`, `--head-output-rank`, and `--frequency-penalty` for rate/distortion ablations, matching settings when loading. All three drafter models are always evaluated alongside greedy and (by default) V20. The reduced matrix is not a replacement for target computation. See [spectral implementation](qwen_v23_spectral.py), [runner](run_qwen_v23.py), [launcher](run_qwen_v23_all.py) and [tests](tests/test_qwen_v23.py).
 
 ## Qwen V22 — cellular neural network block denoising
 
