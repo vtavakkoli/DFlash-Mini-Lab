@@ -129,7 +129,7 @@ def fit_drafter(net,data,a,device,seed,label):
         opt.step()
         if step==1 or step%50==0 or step==a.calibration_steps:
             elapsed=time.monotonic()-started
-            print(f"{label} Calibrate {step}/{a.calibration_steps} loss={float(loss):.4f} ETA={elapsed*(a.calibration_steps-step)/step:.0f}s",flush=True)
+            print(f"{label} Calibrate {step}/{a.calibration_steps} loss={float(loss.detach()):.4f} ETA={elapsed*(a.calibration_steps-step)/step:.0f}s",flush=True)
     return validate(net,data["validation"],a.batch_size,device,a.denoise_steps)
 
 

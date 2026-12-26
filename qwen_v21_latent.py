@@ -175,11 +175,14 @@ class LatentProducer:
 
 
 def make_model(hidden_size,vocab_size,horizon,dim=128,zdim=32,layers=2,
-               deterministic=False,denoiser_factory=None):
+               deterministic=False,denoiser_factory=None,prefix_decay=1.):
     """Create the PyTorch module lazily, allowing controller-only CPU tests."""
     import torch
     from torch import nn
     import torch.nn.functional as F
+
+    if not math.isfinite(prefix_decay) or not 0<prefix_decay<=1:
+        raise ValueError("prefix_decay must be in (0,1]")
 
     class Model(nn.Module):
         def __init__(self):
@@ -253,11 +256,17 @@ def make_model(hidden_size,vocab_size,horizon,dim=128,zdim=32,layers=2,
             noisy=torch.where(mask,self.mask,future)
             logits,_=self.decode(c,z,noisy,rate)
             target=torch.where(mask,future,-100)
-            denoise=F.cross_entropy(logits.reshape(-1,self.vocab_size+1),target.reshape(-1))
+            weights=prefix_decay**torch.arange(horizon,device=future.device,dtype=torch.float32)
+            def weighted_ce(values,labels):
+                if prefix_decay==1.:
+                    return F.cross_entropy(values.reshape(-1,self.vocab_size+1),labels.reshape(-1))
+                raw=F.cross_entropy(values.reshape(-1,self.vocab_size+1),labels.reshape(-1),reduction="none").reshape_as(labels)
+                return (raw*weights).sum()/((labels!=-100)*weights).sum().clamp_min(1e-8)
+            denoise=weighted_ce(logits,target)
             # Directly supervise the inference-time conditional prior mean,
             # preventing a posterior-only training/inference mismatch.
             prior_logits,_=self.all_masked(c,pm)
-            prior_ce=F.cross_entropy(prior_logits.reshape(-1,self.vocab_size+1),future.reshape(-1))
+            prior_ce=weighted_ce(prior_logits,future)
             return denoise+prior_weight*prior_ce+beta*kl, (denoise.detach(),prior_ce.detach(),kl.detach())
 
         def propose_batch(self,h,anchor,sample=False,mean_first=False,steps=1):

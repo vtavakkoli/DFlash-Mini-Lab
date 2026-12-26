@@ -115,7 +115,7 @@ def execute(task,gpu,folder,max_memory):
                     exit_code=completed.returncode,seconds=elapsed,log=str(logfile))
 
 
-def main(task_factory=make_tasks, experiment="v21",description=__doc__):
+def main(task_factory=make_tasks, experiment="v21",description=__doc__,add_args=None):
     p=argparse.ArgumentParser(description=description)
     p.add_argument("--gpus",nargs="+",default=["auto"],help="auto or physical nvidia-smi indices, e.g. 6 7")
     p.add_argument("--python",default=sys.executable)
@@ -130,6 +130,8 @@ def main(task_factory=make_tasks, experiment="v21",description=__doc__):
     p.add_argument("--max-idle-memory",type=int,default=512)
     p.add_argument("--output-dir")
     p.add_argument("--dry-run",action="store_true")
+    if add_args is not None:
+        add_args(p)
     a=p.parse_args()
     defaults=(2048,50,25,128) if a.mode=="smoke" else (16384,400,120,1024)
     for k,v in zip(("teacher_tokens","train_steps","calibration_steps","train_tokens"),defaults):

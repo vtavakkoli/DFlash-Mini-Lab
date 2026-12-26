@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -25,6 +25,43 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V23.1–V23.3 — adaptive spectral codec experiments
+
+The initial V23 smoke test reported 9.91x encoded and 2.26x runtime weight compression in the selected projections, but 0.875x proposal speed (slower than dense). Both dense and QAT had 6.25% individual token agreement; this is equality of a weak aggregate score, **not** evidence of identical predictions. Initial retained energy was approximately 24.9% in the context projection and 50.05% in the vocabulary projection, close to the retained coefficient ratios. These preliminary measurements use only 146 validation windows.
+
+The follow-on experiment controls the coefficient budget, shared dense initialization, optimization budget and teacher split while changing the basis or support:
+
+| Variant | Method | Operation |
+|---|---|---|
+| V21 matched control | Dense | Original projections, same prefix-weighted objective |
+| V23.0 | Fixed DCT | Low-frequency rectangle |
+| V23.1 | Structured adaptive DCT | Alternating top-K shared row/column supports selected by training-weight DCT energy |
+| V23.2 | Learned orthogonal basis | Shared tile input/output eigenvectors of weight Gram matrices (weight-PCA; basis fixed during QAT) |
+| V23.3 | Activation-aware DCT | Select shared support from DCT weight energy times per-input-block activation second moments, collected on TRAIN split only |
+
+V23.1's structured support is not arbitrary per-tile top-K. For each non-fixed variant we also report unrestricted per-tile DCT top-K retained energy as an oracle diagnostic at the same coefficient budget. V23.2's basis is data-derived and orthogonal, but is not gradient-learned jointly during QAT; it uses uniform coefficient quantization rather than a frequency penalty. V23.3's activation-energy score is a diagonal approximation that ignores cross-frequency and cross-block correlations. All practical variants use regular reduced floating-point matrix multiplication, serialized adaptive bases where needed, and the original exact Qwen verifier. Basis tensor storage is included in encoded memory accounting. Native INT4/INT8 kernels and fused Triton computation (V23.4–V23.6 roadmap) remain unimplemented.
+
+The new objective weights token position j by decay^j (default 0.7), because a rejection prevents later token acceptance. All methods, including the dense control, receive the identical objective. This changes the training setup relative to historical V21/V23 results; compare within this experiment.
+
+### Focused GPU 6 run
+
+```bash
+# Integration check, separate output directory
+python -u run_qwen_v23_adaptive_all.py --gpus 6 --mode smoke
+
+# Larger teacher split, at least 2,000 held-out windows, 4-token blocks.
+# Both the initial and additional matched training phases use 1,000 steps.
+python -u run_qwen_v23_adaptive_all.py --gpus 6 --mode full \
+  --teacher-tokens 32768 --train-steps 1000 --finetune-steps 1000 \
+  --calibration-steps 300 --min-validation-examples 2000 \
+  --block 4 --batch-size 32 --spectral-block 8 --spectral-rank 4 \
+  --suites fast generation
+```
+
+The launcher checks GPU allocation and idle processes, trains once, then evaluates the matched methods. Optional `--suites long legacy` and `--latent-only` extend the run. The same runner exposes bit width, rank, tile size, prefix decay, latent trajectories and training budgets for separate rate/distortion experiments. Low-bit codes currently occupy one byte each; 4-bit quantization is not packed/native INT4 execution. Training writes a small `v23_3-latent.metrics.json` report beside the checkpoint, including retained energy, storage, proposal latency and held-out prefix agreement. This is a staged experiment rather than a full factorial sweep.
+
+See [adaptive bases](qwen_v23_adaptive.py), [runner](run_qwen_v23_adaptive.py), [launcher](run_qwen_v23_adaptive_all.py) and [tests](tests/test_qwen_v23_adaptive.py).
 
 ## Qwen V23 — JPEG-inspired spectral weight compression
 

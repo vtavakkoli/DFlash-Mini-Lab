@@ -44,7 +44,7 @@ def layout(in_features,out_features,block,rank_in,rank_out):
 
 
 def make_spectral_linear(in_features,out_features,block,rank_in,rank_out,bits=8,
-                         frequency_penalty=1.,bias=True,frozen=False):
+                         frequency_penalty=1.,bias=True,frozen=False,persist_basis=False):
     import torch
     from torch import nn
     import torch.nn.functional as F
@@ -63,10 +63,11 @@ def make_spectral_linear(in_features,out_features,block,rank_in,rank_out,bits=8,
             self.rank_out=rank_out
             self.qmax=(1<<(bits-1))-1
             self.frozen=frozen
-            self.register_buffer("input_basis",torch.tensor(dct_rows(block,rank_in),dtype=torch.float32),persistent=False)
-            self.register_buffer("output_basis",torch.tensor(dct_rows(block,rank_out),dtype=torch.float32),persistent=False)
+            self.persist_basis=persist_basis
+            self.register_buffer("input_basis",torch.tensor(dct_rows(block,rank_in),dtype=torch.float32),persistent=persist_basis)
+            self.register_buffer("output_basis",torch.tensor(dct_rows(block,rank_out),dtype=torch.float32),persistent=persist_basis)
             freq=1.+frequency_penalty*(torch.arange(rank_out)[:,None]+torch.arange(rank_in)[None,:]).float()/max(1,2*(block-1))
-            self.register_buffer("frequency_table",freq,persistent=False)
+            self.register_buffer("frequency_table",freq,persistent=persist_basis)
             self.register_buffer("packed",None,persistent=False)
             if frozen:
                 self.register_buffer("codes",torch.zeros(shape,dtype=torch.int8))
@@ -145,25 +146,38 @@ def make_spectral_linear(in_features,out_features,block,rank_in,rank_out,bits=8,
             # not serialized. int4/int6 codes still occupy one byte each.
             payload=dims["spectral_elements"]+4*dims["scale_elements"]
             basis_bytes=4*(block*(rank_in+rank_out)+rank_in*rank_out)
+            encoded=payload+(basis_bytes if self.persist_basis else 0)
             result=dict(**dims,rank_in=rank_in,rank_out=rank_out,block=block,bits=bits,
-                dense_weight_bytes=4*dims["dense_elements"],encoded_weight_bytes=payload,
-                encoded_weight_ratio=payload/(4*dims["dense_elements"]),
+                dense_weight_bytes=4*dims["dense_elements"],encoded_weight_bytes=encoded,
+                encoded_weight_ratio=encoded/(4*dims["dense_elements"]),
                 packed_compute_bytes=4*dims["spectral_elements"],
                 runtime_weight_bytes=payload+4*dims["spectral_elements"]+basis_bytes,
-                basis_bytes=basis_bytes,
+                basis_bytes=basis_bytes,basis_checkpoint_bytes=basis_bytes if self.persist_basis else 0,
                 bias_elements=out_features if self.bias is not None else 0)
             if hasattr(self,"initial_projection_diagnostics"):
                 result["initial_projection_diagnostics"]=self.initial_projection_diagnostics
+            if hasattr(self,"basis_diagnostics"):
+                result["basis_diagnostics"]=self.basis_diagnostics
             return result
 
     return SpectralLinear()
 
 
-def replace_linear(linear,config,rank_out,frozen=False,initialize=True):
+def replace_linear(linear,config,rank_out,frozen=False,initialize=True,basis=None,persist_basis=False):
     import torch
     layer=make_spectral_linear(linear.in_features,linear.out_features,config.block,
         config.rank,rank_out,config.bits,config.frequency_penalty,
-        bias=linear.bias is not None,frozen=frozen and not initialize).to(linear.weight.device)
+        bias=linear.bias is not None,frozen=frozen and not initialize,
+        persist_basis=persist_basis).to(linear.weight.device)
+    if basis is not None:
+        if not persist_basis:
+            raise ValueError("Non-default bases must be persisted")
+        with torch.no_grad():
+            bi,bo,table,diagnostics=basis
+            layer.input_basis.copy_(bi)
+            layer.output_basis.copy_(bo)
+            layer.frequency_table.copy_(table)
+            layer.basis_diagnostics=diagnostics
     if initialize:
         with torch.no_grad():
             original=linear.weight.detach().float()
