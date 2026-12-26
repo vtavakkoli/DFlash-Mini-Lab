@@ -429,6 +429,8 @@ def main(experiment=None):
         summary=summarize(rows,methods,expected,a.suite)
         if experiment is not None:
             experiment.add_summary(summary)
+            if hasattr(experiment,"runtime_metadata"):
+                metadata["runtime_drafter"]=experiment.runtime_metadata(nets)
         path=Path(a.output); path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix(path.suffix+".tmp")
         tmp.write_text(json.dumps(dict(config=vars(a),environment=metadata,summary=summary,rows=rows),indent=2))

@@ -34,6 +34,12 @@ def model_for(name,architecture,config,frozen=False,initialize=True,source=None,
 class Experiment:
     primary="v23_3"
     description=__doc__
+    methods=METHODS
+    schema="v23-adaptive-1"
+
+    @staticmethod
+    def build_model(name,architecture,config,a,**kwargs):
+        return model_for(name,architecture,config,**kwargs)
 
     @staticmethod
     def add_args(p):
@@ -51,19 +57,19 @@ class Experiment:
         if min(a.activation_examples,a.min_validation_examples)<1:
             p.error("positive activation/validation sample counts required")
 
-    @staticmethod
-    def controls(a,nets,p):
-        if set(nets)!=set(METHODS.values()):
+    @classmethod
+    def controls(cls,a,nets,p):
+        if set(nets)!=set(cls.methods.values()):
             p.error("adaptive checkpoint missing matched controls")
-        return ["v23_0","v23_1","v23_2","v21"]
+        return [name for name in cls.methods if name!=cls.primary]
 
-    @staticmethod
-    def network_key(name):
-        return METHODS[name]
+    @classmethod
+    def network_key(cls,name):
+        return cls.methods[name]
 
-    @staticmethod
-    def add_summary(summary):
-        for method in METHODS:
+    @classmethod
+    def add_summary(cls,summary):
+        for method in cls.methods:
             if method=="v21":
                 continue
             v=summary[method]
@@ -72,8 +78,8 @@ class Experiment:
             v["eligible_for_spectral_speedup_claim"]=bool(v["eligible_for_latent_speedup_claim"]
                 and summary["v21"]["all_exact"] and v["speedup_vs_v21"]>1)
 
-    @staticmethod
-    def load_or_train(model,tok,device,eos,a):
+    @classmethod
+    def load_or_train(cls,model,tok,device,eos,a):
         import torch
         path=Path(a.checkpoint)
         revision=getattr(model.config,"_commit_hash",None)
@@ -81,14 +87,14 @@ class Experiment:
         spec=dataclasses.asdict(config)
         if a.reuse_checkpoint:
             ckpt=torch.load(path,map_location="cpu",weights_only=True)
-            if (ckpt.get("schema")!="v23-adaptive-1" or ckpt["model"]!=a.model
+            if (ckpt.get("schema")!=cls.schema or ckpt["model"]!=a.model
                     or ckpt["model_revision"]!=revision or ckpt["dtype"]!=a.dtype
                     or ckpt["denoise_steps"]!=a.denoise_steps or ckpt["spectral"]!=spec
                     or ckpt["architecture"]["prefix_decay"]!=a.prefix_decay):
                 raise ValueError("V23 adaptive checkpoint configuration mismatch; retrain or match settings")
             nets={}
             for name,weights in ckpt["weights"].items():
-                net=model_for(name,ckpt["architecture"],config,frozen=name!="dense",initialize=False).to(device)
+                net=cls.build_model(name,ckpt["architecture"],config,a,frozen=name!="dense",initialize=False).to(device)
                 net.load_state_dict(weights)
                 if name!="dense":
                     refresh_spectral(net)
@@ -123,9 +129,10 @@ class Experiment:
         fine=argparse.Namespace(**dict(vars(a),train_steps=a.finetune_steps))
         fine_seed=a.seed+1
         metrics={}; nets={}
-        for name in ("dense","fixed","adaptive","pca","activation"):
+        names=["dense"]+[name for name in cls.methods.values() if name!="dense"]
+        for name in names:
             t=time.monotonic()
-            net=model_for(name,architecture,config,source=source,power=power)
+            net=cls.build_model(name,architecture,config,a,source=source,power=power)
             setup_seconds=time.monotonic()-t
             fit_drafter(net,data,fine,device,fine_seed,name)
             if name!="dense":
@@ -143,7 +150,7 @@ class Experiment:
             metrics[name]["checkpoint_tensor_ratio_vs_dense"]=metrics[name]["checkpoint_tensor_bytes"]/metrics["dense"]["checkpoint_tensor_bytes"]
         weights={name:{k:v.detach().cpu() for k,v in net.state_dict().items()} for name,net in nets.items()}
         elapsed=time.monotonic()-started
-        save_checkpoint(path,dict(schema="v23-adaptive-1",model=a.model,model_revision=revision,
+        save_checkpoint(path,dict(schema=cls.schema,model=a.model,model_revision=revision,
             dtype=a.dtype,architecture=architecture,spectral=spec,vocab=vocab,weights=weights,
             validation=metrics,initial_dense_validation=initial,denoise_steps=a.denoise_steps,
             preparation_seconds=elapsed,training_config=vars(a),

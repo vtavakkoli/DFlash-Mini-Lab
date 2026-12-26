@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,81 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V23** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
+| **Experimental V15–V23.4** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V23.4 — Block-adaptive sparse spectral computation
+
+V23.4 replaces the shared rectangular frequency support with **individual top-K
+DCT coefficients in each weight tile**. The previous adaptive experiment
+reported 66.84% initial vocabulary energy retention for V23.2 (shared
+weight-PCA), versus a 96.22% unrestricted DCT top-K oracle at the same
+coefficient budget. V23.4 implements that oracle's selection algorithm, but
+the historical energy result is not a new measured speedup or quality result.
+
+For each padded spatial weight tile W[a,b], compute the orthogonal DCT
+F[a,b] = C W[a,b] C^T, choose the K largest absolute entries (independently
+for each tile), and store their local positions, signed quantized values and
+one scale. Quantization-aware fine-tuning updates the retained coefficients
+with a straight-through estimator while holding the selected support fixed.
+At inference transform input blocks with C, multiply by the concatenated
+sparse frequency matrix, then apply C^T to output blocks. The forward
+path does not reconstruct the original dense matrix.
+
+| Variant | Support | Computation |
+|---|---|---|
+| V23.0 | Fixed rectangle | Reduced dense GEMM |
+| V23.1 | Shared adaptive rectangle | Reduced dense GEMM |
+| V23.2 | Shared orthogonal PCA basis | Reduced dense GEMM |
+| V23.3 | Activation-aware shared support | Reduced dense GEMM |
+| V23.4 | Independent per-tile top-K | Sparse COO (training), cached CSR/COO (inference) |
+| V21 matched control | Dense | Dense GEMM |
+
+Default 8x8 tiles retain K=16 context coefficients and K=32 vocabulary
+coefficients (same counts as previous structured methods). For a complete
+tile this costs 36 or 68 encoded bytes respectively, including one-byte
+positions, one-byte codes and an FP32 scale, versus 256 dense FP32 bytes.
+This is a matched **coefficient** budget, not identical storage: CSR index
+arrays, expanded floating-point values, and the basis also contribute to
+runtime size. Unstructured sparsity and DCT transforms can be slower than
+reduced dense GEMM on GPUs. All variants retain the same exact target
+verifier and publish matched held-out prefix, proposal latency, end-to-end
+generation and memory metrics. V23.4's CUDA implementation uses PyTorch
+sparse matrix multiplication, not a custom fused or native integer kernel.
+Auto mode attempts CSR and falls back explicitly to COO if CSR operations
+are unsupported; `--sparse-backend csr` or `coo` forces a backend.
+
+### Run V23.4
+
+```bash
+# First validate sparse forward/backward and the GPU checkpoint path.
+python -m unittest discover -s tests -p test_qwen_v234.py -v
+python -u run_qwen_v234_all.py --gpus auto --mode smoke --gpu-idle-grace 60
+
+# Matched full experiment: train once, then evaluate on idle allocated GPUs.
+python -u run_qwen_v234_all.py --gpus auto --mode full \
+  --teacher-tokens 32768 --train-steps 1000 --finetune-steps 1000 \
+  --calibration-steps 300 --min-validation-examples 2000 \
+  --block 4 --batch-size 32 --spectral-block 8 --spectral-rank 4 \
+  --suites fast generation long legacy --latent-only \
+  --sparse-backend auto --gpu-idle-grace 60
+```
+
+The launcher writes `logs/v23_4-<timestamp>/status.json`, individual
+progress logs, `v23_4-latent.pt`, and `v23_4-latent.metrics.json` (including
+initial retained energy, index bytes, runtime nnz, backend and proposal
+latency). Evaluation JSON includes exactness/accuracy, acceptance and
+speedup against greedy, dense control and V23.2. A V23.4 checkpoint is not
+interchangeable with a V23.1–V23.3 checkpoint. A successful V23.4 checkpoint
+may be reused with `--reuse-trained-checkpoint PATH` and matching model
+settings. The full launcher uses at most five GPUs concurrently during
+evaluation (one per suite/ablation) after the shared single-GPU training
+phase; busy or unallocated GPUs are never commandeered.
+
+See [sparse model](qwen_v234_sparse.py), [runner](run_qwen_v234.py),
+[launcher](run_qwen_v234_all.py), and [tests](tests/test_qwen_v234.py).
 
 ## V23.1–V23.3 — adaptive spectral codec experiments
 
@@ -40,7 +111,7 @@ The follow-on experiment controls the coefficient budget, shared dense initializ
 | V23.2 | Learned orthogonal basis | Shared tile input/output eigenvectors of weight Gram matrices (weight-PCA; basis fixed during QAT) |
 | V23.3 | Activation-aware DCT | Select shared support from DCT weight energy times per-input-block activation second moments, collected on TRAIN split only |
 
-V23.1's structured support is not arbitrary per-tile top-K. For each non-fixed variant we also report unrestricted per-tile DCT top-K retained energy as an oracle diagnostic at the same coefficient budget. V23.2's basis is data-derived and orthogonal, but is not gradient-learned jointly during QAT; it uses uniform coefficient quantization rather than a frequency penalty. V23.3's activation-energy score is a diagonal approximation that ignores cross-frequency and cross-block correlations. All practical variants use regular reduced floating-point matrix multiplication, serialized adaptive bases where needed, and the original exact Qwen verifier. Basis tensor storage is included in encoded memory accounting. Native INT4/INT8 kernels and fused Triton computation (V23.4–V23.6 roadmap) remain unimplemented.
+V23.1's structured support is not arbitrary per-tile top-K. For each non-fixed variant we also report unrestricted per-tile DCT top-K retained energy as an oracle diagnostic at the same coefficient budget. V23.2's basis is data-derived and orthogonal, but is not gradient-learned jointly during QAT; it uses uniform coefficient quantization rather than a frequency penalty. V23.3's activation-energy score is a diagonal approximation that ignores cross-frequency and cross-block correlations. All practical variants use regular reduced floating-point matrix multiplication, serialized adaptive bases where needed, and the original exact Qwen verifier. Basis tensor storage is included in encoded memory accounting. V23.4 below implements the previously diagnostic per-tile top-K support. Fused Triton and native INT4/INT8 computation remain future work.
 
 The new objective weights token position j by decay^j (default 0.7), because a rejection prevents later token acceptance. All methods, including the dense control, receive the identical objective. This changes the training setup relative to historical V21/V23 results; compare within this experiment.
 

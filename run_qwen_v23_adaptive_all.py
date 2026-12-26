@@ -20,29 +20,30 @@ def add_args(p):
     p.add_argument("--latent-samples",type=int,default=2)
 
 
-def make_tasks(a,folder):
-    checkpoint=folder/"v23_3-latent.pt"
-    base=[a.python,"-u","run_qwen_v23_adaptive.py","--gpu","0","--dtype",a.dtype,
+def make_tasks(a,folder,version="v23_3",runner="run_qwen_v23_adaptive.py",extra=()):
+    checkpoint=folder/(version+"-latent.pt")
+    base=[a.python,"-u",runner,"--gpu","0","--dtype",a.dtype,
           "--denoise-steps",str(a.denoise_steps),"--checkpoint",str(checkpoint)]
     for key in ("spectral_block","spectral_rank","spectral_bits","head_output_rank",
                 "frequency_penalty","prefix_decay","block","batch_size","latent_samples"):
         base+=["--"+key.replace("_","-"),str(getattr(a,key))]
+    base+=list(extra)
     train=base+["--train-only","--teacher-tokens",str(a.teacher_tokens),
                 "--train-steps",str(a.train_steps),"--finetune-steps",str(a.finetune_steps or a.train_steps),
                 "--calibration-steps",str(a.calibration_steps),"--activation-examples",str(a.activation_examples),
                 "--min-validation-examples",str(a.min_validation_examples)]
-    tasks=[("v23_3-train",train)]
+    tasks=[(version+"-train",train)]
     evaluate=base+["--reuse-checkpoint","--compare-v19","--train-tokens",str(a.train_tokens)]
     sizes=dict(fast=(50,64),generation=(50,256),legacy=(6,2048),long=(50,512))
     for suite in dict.fromkeys(a.suites):
         limit,tokens=sizes[suite]
         if a.mode=="smoke":
             limit=min(limit,2); tokens=min(tokens,64)
-        name="v23_3-"+suite
+        name=version+"-"+suite
         tasks.append((name,evaluate+["--suite",suite,"--limit",str(limit),
             "--tokens",str(tokens),"--output",str(folder/(name+".json"))]))
     if a.latent_only:
-        name="v23_3-latent-only-generation"
+        name=version+"-latent-only-generation"
         tasks.append((name,evaluate+["--suite","generation","--source","latent",
             "--limit","2" if a.mode=="smoke" else "50","--tokens","64" if a.mode=="smoke" else "256",
             "--output",str(folder/(name+".json"))]))
