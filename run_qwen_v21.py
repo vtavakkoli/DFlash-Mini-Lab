@@ -261,7 +261,7 @@ def decode_v21(model,ids,limit,eos,drafter,config,snapshotter,net,vocab,a,seed):
 def summarize(rows,methods,expected,suite):
     summary=summarize_v20(rows,methods,expected,suite)
     for name in methods:
-        if not name.startswith("v21"):
+        if "latent" not in rows[0][name]["sources"]:
             continue
         group=[r[name] for r in rows]
         m=summary[name]
@@ -283,8 +283,9 @@ def summarize(rows,methods,expected,suite):
     return summary
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
+def main(experiment=None):
+    primary="v21" if experiment is None else experiment.primary
+    p=argparse.ArgumentParser(description=__doc__ if experiment is None else experiment.description)
     p.add_argument("--model",default="Qwen/Qwen3.5-0.8B")
     p.add_argument("--gpu",type=int,default=0)
     p.add_argument("--dtype",choices=["float32","bfloat16"],default="float32")
@@ -325,9 +326,13 @@ def main():
     p.add_argument("--train-only",action="store_true")
     p.add_argument("--reuse-checkpoint",action="store_true")
     p.add_argument("--overwrite-checkpoint",action="store_true")
-    p.add_argument("--checkpoint",default="logs/v21-latent.pt")
-    p.add_argument("--output",default="logs/v21.json")
+    p.add_argument("--checkpoint",default=f"logs/{primary}-latent.pt")
+    p.add_argument("--output",default=f"logs/{primary}.json")
+    if experiment is not None:
+        experiment.add_args(p)
     a=p.parse_args()
+    if experiment is not None:
+        experiment.validate_args(p,a)
     if (min(a.tokens,a.train_tokens,a.teacher_tokens,a.teacher_max_new,a.teacher_stride,
             a.block,a.dim,a.zdim,a.layers,a.shortlist,a.train_steps,a.calibration_steps,
             a.batch_size,a.latent_samples,a.query_interval,a.width,a.limit,a.repeats)<1
@@ -357,7 +362,8 @@ def main():
     if tok.eos_token_id is not None:
         eos.add(tok.eos_token_id)
     # Teacher preparation always honors EOS independently of evaluation suite.
-    nets,vocab,validation,architecture,preparation=load_or_train(model,tok,device,eos,a)
+    prepare=load_or_train if experiment is None else experiment.load_or_train
+    nets,vocab,validation,architecture,preparation=prepare(model,tok,device,eos,a)
     if a.train_only:
         print("Training and held-out validation complete.",flush=True)
         return
@@ -398,9 +404,11 @@ def main():
     baseline_config=Config(width=a.width)
     config=Config(width=a.width,source="combined" if a.source=="latent" else a.source)
     v19_config=GateConfig(width=a.width)
-    methods=(["v19"] if a.compare_v19 else [])+([] if a.skip_v20 else ["v20"])+["v21"]
+    methods=(["v19"] if a.compare_v19 else [])+([] if a.skip_v20 else ["v20"])+[primary]
     if a.compare_deterministic:
-        methods.append("v21_deterministic")
+        methods.append(primary+"_deterministic")
+    if experiment is not None:
+        methods.extend(experiment.controls(a,nets,p))
     rows=[]; expected=len(tasks)*a.repeats; started=time.monotonic()
 
     def run(name,ids,count,seed):
@@ -408,14 +416,19 @@ def main():
             return decode_v19(model,ids,count,eos,drafter,v19_config)
         if name=="v20":
             return decode_v20(model,ids,count,eos,drafter,baseline_config,snapshotter)
-        if name.startswith("v21"):
-            net=nets["deterministic" if name.endswith("deterministic") else "latent"]
+        if name!= "baseline":
+            key=("deterministic" if name.endswith("deterministic") else "latent")
+            if experiment is not None:
+                key=experiment.network_key(name)
+            net=nets[key]
             return decode_v21(model,ids,count,eos,None if a.source=="latent" else drafter,
                               config,snapshotter,net,vocab,a,seed)
         return v18_decode(model,ids,count,eos,None,a.width,"baseline")
 
     def save():
         summary=summarize(rows,methods,expected,a.suite)
+        if experiment is not None:
+            experiment.add_summary(summary)
         path=Path(a.output); path.parent.mkdir(parents=True,exist_ok=True)
         tmp=path.with_suffix(path.suffix+".tmp")
         tmp.write_text(json.dumps(dict(config=vars(a),environment=metadata,summary=summary,rows=rows),indent=2))
@@ -449,7 +462,7 @@ def main():
             summary=save()
             n=len(rows)
             scores=" ".join(f"{name}={summary[name]['speedup']:.3f}x exact={row[name+'_exact']}" for name in methods)
-            v=summary["v21"]
+            v=summary[primary]
             print(f"[GPU {a.gpu}] {a.suite} {n}/{expected} ({n/expected:.1%}) {scores} "
                   f"latent accepted={v['latent_accepted']}/{v['latent_proposed']} ETA={(time.monotonic()-started)*(expected-n)/n:.0f}s",flush=True)
     print(json.dumps(summary,indent=2),flush=True)

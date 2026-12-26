@@ -175,7 +175,7 @@ class LatentProducer:
 
 
 def make_model(hidden_size,vocab_size,horizon,dim=128,zdim=32,layers=2,
-               deterministic=False):
+               deterministic=False,denoiser_factory=None):
     """Create the PyTorch module lazily, allowing controller-only CPU tests."""
     import torch
     from torch import nn
@@ -197,9 +197,10 @@ def make_model(hidden_size,vocab_size,horizon,dim=128,zdim=32,layers=2,
             self.latent=nn.Linear(zdim,dim,bias=False)
             self.positions=nn.Parameter(torch.randn(horizon,dim)*.02)
             self.noise_level=nn.Linear(1,dim)
-            self.denoiser=nn.TransformerEncoder(
-                nn.TransformerEncoderLayer(dim,4,dim*2,dropout=0.,batch_first=True),
-                layers)
+            self.denoiser=(denoiser_factory(dim) if denoiser_factory is not None else
+                nn.TransformerEncoder(
+                    nn.TransformerEncoderLayer(dim,4,dim*2,dropout=0.,batch_first=True),
+                    layers))
             self.out=nn.Linear(dim,vocab_size+1,bias=False)
             self.accept=nn.Sequential(nn.Linear(dim+2,dim//2),nn.GELU(),nn.Linear(dim//2,1))
             nn.init.normal_(self.emb.weight,std=.02)

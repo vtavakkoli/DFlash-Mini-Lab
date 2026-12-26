@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,63 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V21** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
+| **Experimental V15–V22** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational and CeNN drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V22 — cellular neural network block denoising
+
+V22 tests a classical **cellular neural network (CeNN)** as a lightweight substitute for V21's Transformer denoiser. This is a new experimental implementation, not a claim that CeNN itself is novel or that an existing quantum CeNN is reproduced. Qwen's weights, target verifier, conditional prior and posterior, training corpus, token shortlist, prefix hazard calibration, and runtime budget policy are unchanged.
+
+Each of the future-token positions is a cell with a vector state. Shared radius-one grouped feedback and control templates update every cell in parallel at each internal time step:
+
+```text
+y(t) = clip(x(t), -1, 1)
+x(t+1) = (1-dt) x(t) + dt [A*y(t) + B*u + bias]
+```
+
+Here `u` is the input built from the committed target hidden state, known next token, masked-position embedding and optionally Gaussian latent variable. The feedback template has per-output-channel absolute row sum at most `rho`; for fixed input, the ideal real-valued state update is contractive in the infinity norm with bound `1-dt+dt*rho` (0.92 at the default dt=0.8, rho=0.9). This bound does not apply to the entire denoiser, token probabilities, acceptance, or runtime. Three recurrent updates by default use the same local templates, zero boundary padding and eight channel groups.
+
+| Matched method | Denoiser | Latent |
+|---|---|---|
+| V21 control | Transformer | Conditional Gaussian |
+| V22 | CeNN | Conditional Gaussian |
+| V22 deterministic | CeNN | Zero, independently trained |
+| V20 / V19 | Retrieval | None |
+| Cached greedy | Target only | None |
+
+All neural variants are trained on the same disjoint teacher splits with the same loss, optimization budget and shortlist. The CeNN and Transformer architectures are not parameter-matched; reports include both total and denoiser parameter counts, held-out agreement, prefix survival Brier score, proposal latency (including tensor-to-host conversion but excluding target calls), and end-to-end generation speed. The retrieval-disabled GenerationEval run isolates trained proposals from local or n-gram retrieval. No GPU performance or novelty claim has been established for V22.
+
+### Run V22 on idle allocated GPUs
+
+```bash
+python -m unittest discover -s tests -p 'test_qwen_v*.py' -v
+
+# Smoke test: two cases per suite and smaller training budget
+python -u run_qwen_v22_all.py --gpus auto --mode smoke --latent-only
+
+# Full matched evaluation: greedy, V19, V20, V21, V22, deterministic CeNN
+python -u run_qwen_v22_all.py --gpus auto --mode full --latent-only
+```
+
+The launcher trains the three neural models once, then schedules the FastEval-50, GenerationEval-50, LongEval-50, fixed-length legacy (six cases, 2,048 tokens) and optional retrieval-disabled GenerationEval-50 experiments across idle allocated devices. It reuses the V20/V21 launcher's UUID isolation, process checks and lock files; busy GPUs are skipped and existing jobs are not terminated. The per-run directory includes logs and atomic status.json. V22 checkpoint schema is separate from V21. Use a unique directory for each run.
+
+To explore the number of cellular updates or feedback strength directly, train and evaluate using the same settings, for example:
+
+```bash
+python -u run_qwen_v22.py --gpu 6 --dtype float32 --train-only \
+  --cenn-steps 3 --cenn-rho 0.9 --train-deterministic \
+  --train-transformer-control --checkpoint logs/v22-cenn3.pt
+
+python -u run_qwen_v22.py --gpu 6 --dtype float32 --suite generation \
+  --limit 50 --tokens 256 --cenn-steps 3 --cenn-rho 0.9 \
+  --reuse-checkpoint --checkpoint logs/v22-cenn3.pt \
+  --compare-deterministic --compare-transformer-control --compare-v19 \
+  --output logs/v22-cenn3-generation50.json
+```
+
+See [V22 runner](run_qwen_v22.py), [CeNN module](qwen_v22_cenn.py), [GPU launcher](run_qwen_v22_all.py) and [tests](tests/test_qwen_v22.py).
 
 ## Qwen V21 — variational latent block denoising
 
@@ -80,7 +133,7 @@ V20 preserves the V19 transactional decoder as a separately timed reference. It 
 | GenerationEval-50, 256-token cap, EOS-aware | 0.891× | 0.913× |
 | FastEval-50, EOS-aware | 0.984× | 0.984× |
 
-These are separate matched runs against cached greedy. V19's fixed-length benchmark contains highly repetitive text and is not a general-purpose speedup claim. All cases in the three reports matched the baseline token sequences; FastEval-50 scored 52% for both V19 and greedy. **V20 GPU measurements are pending.**
+These are separate matched runs against cached greedy. V19's fixed-length benchmark contains highly repetitive text and is not a general-purpose speedup claim. All cases in the three reports matched the baseline token sequences; FastEval-50 scored 52% for both V19 and greedy. Subsequent paired V20 GPU measurements (same benchmark runs, FP32 A30) were 0.998× FastEval, 0.982× GenerationEval, and 3.439× fixed-length legacy, compared with V19's 0.985×, 0.912× and 8.916× respectively. All reported sequences matched greedy; FastEval accuracy remained 52%. The V20 LongEval result was not included in the retrieved archive. V20 reduces overhead in diverse generation but is substantially slower than V19 on the repetitive legacy suite. These point estimates use one timed repeat per case and exclude preparation costs.
 
 ### V20 changes
 

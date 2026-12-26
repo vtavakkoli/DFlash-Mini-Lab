@@ -115,8 +115,8 @@ def execute(task,gpu,folder,max_memory):
                     exit_code=completed.returncode,seconds=elapsed,log=str(logfile))
 
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
+def main(task_factory=make_tasks, experiment="v21",description=__doc__):
+    p=argparse.ArgumentParser(description=description)
     p.add_argument("--gpus",nargs="+",default=["auto"],help="auto or physical nvidia-smi indices, e.g. 6 7")
     p.add_argument("--python",default=sys.executable)
     p.add_argument("--mode",choices=["smoke","full"],default="full")
@@ -137,8 +137,9 @@ def main():
             setattr(a,k,v)
         if getattr(a,k)<1:
             p.error(f"{k} must be positive")
-    folder=Path(a.output_dir or ("logs/v20-v21-"+datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
-    tasks=make_tasks(a,folder)
+    prefix="v20-v21" if experiment=="v21" else experiment
+    folder=Path(a.output_dir or ("logs/"+prefix+"-"+datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
+    tasks=task_factory(a,folder)
     if a.dry_run:
         for name,cmd in tasks:
             print(name,cmd)
@@ -166,8 +167,11 @@ def main():
     status_path=folder/"status.json"
     # Train V21 immediately on one idle GPU. V20 tasks run in parallel;
     # V21 evaluations are released only after the checkpoint job succeeds.
-    ready=[tasks[0]]+[t for t in tasks[1:] if t[0].startswith("v20")]
-    dependent=[t for t in tasks if t[0].startswith("v21-") and t[0]!="v21-train"]
+    train_name=experiment+"-train"
+    if not tasks or tasks[0][0]!=train_name:
+        raise ValueError("First launcher task must be "+train_name)
+    dependent=[t for t in tasks[1:] if t[0].startswith(experiment+"-")]
+    ready=[tasks[0]]+[t for t in tasks[1:] if t not in dependent]
     pending={}
     available=list(free)
     results=[]
@@ -207,11 +211,11 @@ def main():
                     available.append(gpu)
                 results.append(r)
                 print(f"END {r}",flush=True)
-                if task[0]=="v21-train":
-                    if r["status"]=="passed" and (folder/"v21-latent.pt").is_file():
+                if task[0]==train_name:
+                    if r["status"]=="passed" and (folder/(experiment+"-latent.pt")).is_file():
                         ready.extend(dependent)
                     else:
-                        results.extend(dict(name=t[0],status="skipped",reason="V21 training failed") for t in dependent)
+                        results.extend(dict(name=t[0],status="skipped",reason=experiment.upper()+" training failed") for t in dependent)
                     dependent.clear()
         if ready or dependent:
             results.extend(dict(name=t[0],status="skipped",reason="No remaining idle GPU or training unavailable")
