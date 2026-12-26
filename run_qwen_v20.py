@@ -362,8 +362,12 @@ def make_snapshotter(model, ids, mode):
 
 
 def decode_tokens(prompt, limit, eos, drafter, config, forward,
-                  snapshot=None, clock=time.perf_counter):
-    """V20 pure control loop; forward returns (cache, argmax IDs)."""
+                  snapshot=None, clock=time.perf_counter, neural=None):
+    """V20 pure control loop; forward returns (cache, argmax IDs).
+
+    Optional V21 producer is an extension point. The V20 path is unchanged
+    when neural is None. A proposal-only miss is charged to its budget.
+    """
     started = clock()
     seq = list(prompt)
     if not seq or limit < 1:
@@ -377,6 +381,11 @@ def decode_tokens(prompt, limit, eos, drafter, config, forward,
              ("ngram","weak"):RoundGate(config, min(config.probe_width-1,max(4,config.min_draft)))}
     budget = Budget(config)
     sources = {name:metrics_template() for name in ("local","ngram")}
+    if neural is not None:
+        gates[("latent","weak")] = RoundGate(config)
+        sources["latent"] = dict(metrics_template(), estimator_skips=0,
+                                 query_only_seconds=0., query_only=0,
+                                 predicted_accepted=0., forced_probes=0)
     output = []
     calls = greedy_steps = no_candidate_steps = cooldown_steps = budget_steps = 0
     greedy_cost = None
@@ -468,6 +477,49 @@ def decode_tokens(prompt, limit, eos, drafter, config, forward,
                         else:
                             blocked_budget = True
                             m["budget_skips"] += 1
+            if source is None and neural is not None:
+                m = sources["latent"]
+                g = gates[("latent","weak")]
+                cap = g.affordable(min(k,neural.horizon),budget)
+                if not g.ready(position) or not neural.ready(position):
+                    blocked_cooldown = True
+                    m["gate_skips"] += 1
+                elif cap < config.min_draft or not budget.allows(
+                        g.reserve(config.min_draft)+neural.query_reserve):
+                    blocked_budget = True
+                    m["budget_skips"] += 1
+                else:
+                    attempted = True
+                    m["queries"] += 1
+                    query_reserve = neural.query_reserve
+                    t = clock()
+                    proposal = neural.propose(nxt,cap,greedy_cost,g,position,eos,
+                                              config.min_draft)
+                    elapsed_query = clock()-t
+                    m["draft_seconds"] += elapsed_query
+                    candidate = proposal.tokens[:cap]
+                    for j,token in enumerate(candidate):
+                        if token in eos:
+                            candidate = candidate[:j+1]
+                            break
+                    rs = max(g.reserve(len(candidate)), elapsed_query/max(greedy_cost,1e-12)
+                             + g.reserve(config.min_draft))
+                    if len(candidate)>=config.min_draft and budget.allows(rs):
+                        source,draft,gate,reserve = "latent",candidate,g,rs
+                        m["predicted_accepted"] += sum(proposal.survival[:len(candidate)])
+                        m["forced_probes"] += int(proposal.forced)
+                        neural.selected()
+                    else:
+                        m["query_only"] += 1
+                        m["query_only_seconds"] += elapsed_query
+                        m["estimator_skips"] += int(len(candidate)<config.min_draft)
+                        if len(candidate)>=config.min_draft:
+                            blocked_budget = True
+                            m["budget_skips"] += 1
+                        # No verification happened, so charge only the
+                        # proposal cost (ordinary greedy output is separate).
+                        saved = budget.settle(0,elapsed_query,greedy_cost,query_reserve)
+                        m["estimated_saved_seconds"] += saved*greedy_cost
             if source is None:
                 budget_steps += int(blocked_budget)
                 cooldown_steps += int(blocked_cooldown)
@@ -527,6 +579,8 @@ def decode_tokens(prompt, limit, eos, drafter, config, forward,
             m["cooldowns"] += int(not profitable)
             saved = budget.settle(good,elapsed,greedy_cost,reserve)
             m["estimated_saved_seconds"] += saved*greedy_cost
+            if source=="latent":
+                neural.observe(profitable, len(output))
         else:
             greedy_cost = single_cost if greedy_cost is None else .9*greedy_cost+.1*single_cost
             budget.greedy()

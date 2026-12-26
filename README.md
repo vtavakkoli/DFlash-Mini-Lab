@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,54 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V20** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
+| **Experimental V15–V21** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated n-grams, local repeated spans and transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## Qwen V21 — variational latent block denoising
+
+V21 is a target-specific experimental variational **absorbing-mask block denoiser**, not the official DFlash diffusion checkpoint. It aims to extend V20 beyond retrieval without changing Qwen target weights, and to evaluate whether continuous latent inference pays for its own cost.
+
+- **Conditional prior and posterior:** the prior conditions on the target's last committed hidden state plus its known next token. A training-only posterior sees the future teacher block. The objective combines masked-token denoising, an all-mask prior reconstruction term and a Gaussian KL regularizer. The first inference trajectory uses the prior mean, additional trajectories sample the prior in one batched pass; one or two parallel denoising passes are supported.
+- **Prefix survival estimator:** independently fitted conditional hazards estimate the probability of accepting each successive token. The first rejection censors later conditional observations; held-out Brier score and actual prefix acceptance are reported. This is not a guaranteed confidence bound.
+- **Risk-aware action:** predicted prefix mean and variance inform the estimated committed-tokens-per-cost score. The V20 budget, cooldown and exact target verifier still control actual transactions, including charging proposal-only misses. Retrieval remains available on predictable sequences.
+- **Independent data:** teacher prompts are split by topic into train, calibration and validation groups. Greedy teacher futures are used only during preparation. The shortlist is derived from training tokens only; out-of-vocabulary predictions terminate draft prefixes. The deterministic ablation is independently trained with the same denoiser architecture and a constant zero latent variable.
+- **Evaluation:** matched greedy, V20, V21, and optionally the deterministic ablation on the same target, prompts and lengths. Report separate latent/retrieval acceptance, predictive Brier score, query-only costs, raw token sequences and exactness. Report training cost separately. A measured speedup of V21 cannot be attributed to the latent component without comparison and ablation.
+
+There are **no GPU results yet for V21**. The design is experimental: a small teacher corpus and shortlist may constrain coverage; the model may fail to generate sufficient accepted novel continuations. Target numerical agreement in block forwards is empirically audited, not universally guaranteed.
+
+### Run V20 and V21 on all idle allocated GPUs
+
+The launcher is deliberately restricted to idle, visible devices. It does not kill existing jobs, trains the latent and deterministic drafters once, and reuses the checkpoint across all V21 suites.
+
+```bash
+python -m unittest discover -s tests -p 'test_qwen_v*.py' -v
+
+# Quick integration check (two cases per suite and smaller training budget)
+python -u run_qwen_v20_v21_all.py --gpus auto --mode smoke
+
+# Full experiments plus retrieval-disabled generation ablation
+python -u run_qwen_v20_v21_all.py --gpus auto --mode full --latent-only
+```
+
+The full run schedules fast (50), generation (50), long (50) and fixed-length legacy (6) for V20 and V21, and optionally latent-only generation (50). One GPU begins V21 training while other idle GPUs process V20. If V21 training fails, dependent V21 evaluations are marked skipped; the V20 jobs continue. A nonzero exit indicates failed, blocked or skipped work. `--gpus 6 7` selects physical nvidia-smi indices in the existing allocation; each child is UUID-isolated and therefore logs cuda:0. Use only GPUs assigned to you. `--denoise-steps 2` trains calibration and evaluates the two-pass variant; `--dry-run` prints commands without launching processes. Each run has an independent logs directory and atomic status.json.
+
+For individual experiments, train once and reuse the checkpoint:
+
+```bash
+python -u run_qwen_v21.py --gpu 6 --dtype float32 --train-only \
+  --train-deterministic --teacher-tokens 16384 --train-steps 400 \
+  --checkpoint logs/v21-latent.pt
+
+python -u run_qwen_v21.py --gpu 7 --dtype float32 --suite generation \
+  --limit 50 --tokens 256 --reuse-checkpoint --checkpoint logs/v21-latent.pt \
+  --compare-deterministic --output logs/v21-generation50.json
+```
+
+For the latent mean-only ablation add `--latent-samples 1`; for retrieval-disabled V21 add `--source latent`. Each checkpoint is tied to the target model, precision and number of denoising steps. The CUDA or PyTorch model smoke test must be run in the actual installed environment.
+
+See [V21 runner](run_qwen_v21.py), [latent module](qwen_v21_latent.py), [GPU launcher](run_qwen_v20_v21_all.py) and [tests](tests/test_qwen_v21.py).
 
 ## Qwen V20 — reliability and budget-gated speculation
 
