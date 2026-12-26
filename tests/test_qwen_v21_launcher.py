@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import patch
 from argparse import Namespace
 from pathlib import Path
-from run_qwen_v20_v21_all import idle,visible,make_tasks
+from run_qwen_v20_v21_all import idle,visible,make_tasks,wait_until_idle,reuse_tasks
 
 
 class LauncherTests(unittest.TestCase):
@@ -14,6 +15,29 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(visible(g,"-1"),[])
         with self.assertRaises(ValueError):
             visible(g,"9")
+
+    def test_transient_gpu_cleanup(self):
+        gpu=dict(index=6,uuid="GPU-six",memory=100,util=0,active=False)
+        stale=dict(gpu,memory=3300,util=80,active=True)
+        with patch("run_qwen_v20_v21_all.inventory",side_effect=[[stale],[gpu]]), \
+                patch("run_qwen_v20_v21_all.time.sleep") as sleep:
+            self.assertTrue(wait_until_idle(gpu,512,30))
+            sleep.assert_called_once()
+        with patch("run_qwen_v20_v21_all.inventory",return_value=[stale]):
+            self.assertFalse(wait_until_idle(gpu,512,0))
+        with patch("run_qwen_v20_v21_all.inventory",return_value=[]):
+            self.assertFalse(wait_until_idle(gpu,512,30))
+
+    def test_reuse_trained_checkpoint_plan(self):
+        tasks=[("v21-train",["python","--checkpoint","new.pt"]),
+               ("v20-fast",["python","--suite","fast"]),
+               ("v21-fast",["python","--reuse-checkpoint","--checkpoint","new.pt"])]
+        reused=reuse_tasks(tasks,Path("old.pt"),"v21-train")
+        self.assertEqual([x[0] for x in reused],["v20-fast","v21-fast"])
+        self.assertEqual(reused[1][1][-1],"old.pt")
+        self.assertEqual(tasks[2][1][-1],"new.pt")
+        with self.assertRaises(ValueError):
+            reuse_tasks(tasks[1:],Path("old.pt"),"v21-train")
 
     def test_full_and_smoke_plans(self):
         a=Namespace(python="python",dtype="float32",train_tokens=1024,teacher_tokens=16384,

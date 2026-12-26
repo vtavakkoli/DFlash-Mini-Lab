@@ -90,7 +90,48 @@ def make_tasks(a,folder):
     return tasks
 
 
-def execute(task,gpu,folder,max_memory):
+def wait_until_idle(gpu,max_memory,grace_seconds=30.,poll_seconds=2.):
+    """Wait for driver cleanup or another process to release the GPU.
+
+    Poll the UUID under the launcher's per-device lock. Never start a job
+    while nvidia-smi reports another compute process, high utilization, or
+    excess memory. A disappearing/unknown GPU is not safe to use.
+    """
+    deadline=time.monotonic()+grace_seconds
+    announced=False
+    while True:
+        current=next((x for x in inventory() if x["uuid"]==gpu["uuid"]),None)
+        if current is None:
+            return False
+        if idle(current,max_memory):
+            if announced:
+                print(f"GPU {gpu['index']} is idle again",flush=True)
+            return True
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            return False
+        if not announced:
+            print(f"WAIT GPU {gpu['index']} cleanup/availability (up to {grace_seconds:g}s)",flush=True)
+            announced=True
+        time.sleep(min(poll_seconds,remaining))
+
+
+def reuse_tasks(tasks,checkpoint,train_name):
+    """Create a fresh evaluation plan from an existing trained checkpoint."""
+    if not tasks or tasks[0][0]!=train_name:
+        raise ValueError("First launcher task must be "+train_name)
+    planned=[]
+    for name,cmd in tasks[1:]:
+        cmd=list(cmd)
+        if "--checkpoint" in cmd:
+            cmd[cmd.index("--checkpoint")+1]=str(checkpoint)
+        planned.append((name,cmd))
+    if not planned:
+        raise ValueError("No evaluation tasks to run")
+    return planned
+
+
+def execute(task,gpu,folder,max_memory,grace_seconds=30.):
     name,cmd=task
     logfile=folder/(name+".log")
     lock_path=Path("/tmp")/f"dflash-{os.getuid()}-{gpu['uuid']}.lock"
@@ -99,9 +140,8 @@ def execute(task,gpu,folder,max_memory):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             return dict(name=name,gpu=gpu["index"],status="blocked",reason="GPU launcher lock busy")
-        current=next((x for x in inventory() if x["uuid"]==gpu["uuid"]),None)
-        if current is None or not idle(current,max_memory):
-            return dict(name=name,gpu=gpu["index"],status="blocked",reason="GPU became busy")
+        if not wait_until_idle(gpu,max_memory,grace_seconds):
+            return dict(name=name,gpu=gpu["index"],status="blocked",reason="GPU remained busy or unavailable after grace period")
         env=os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"]=gpu["uuid"]
         started=time.monotonic()
@@ -128,11 +168,17 @@ def main(task_factory=make_tasks, experiment="v21",description=__doc__,add_args=
     p.add_argument("--denoise-steps",type=int,choices=[1,2],default=1)
     p.add_argument("--latent-only",action="store_true",help="Also run the retrieval-disabled GenerationEval ablation")
     p.add_argument("--max-idle-memory",type=int,default=512)
+    p.add_argument("--gpu-idle-grace",type=float,default=30.,
+                   help="Seconds to wait for GPU cleanup after a child exits; never interrupt another process")
+    p.add_argument("--reuse-trained-checkpoint",
+                   help="Skip training and evaluate an existing compatible checkpoint in a new run directory")
     p.add_argument("--output-dir")
     p.add_argument("--dry-run",action="store_true")
     if add_args is not None:
         add_args(p)
     a=p.parse_args()
+    if not 0<=a.gpu_idle_grace<=3600 or a.max_idle_memory<0:
+        p.error("GPU idle grace must be between 0 and 3600 seconds, and memory limit nonnegative")
     defaults=(2048,50,25,128) if a.mode=="smoke" else (16384,400,120,1024)
     for k,v in zip(("teacher_tokens","train_steps","calibration_steps","train_tokens"),defaults):
         if getattr(a,k) is None:
@@ -142,6 +188,14 @@ def main(task_factory=make_tasks, experiment="v21",description=__doc__,add_args=
     prefix="v20-v21" if experiment=="v21" else experiment
     folder=Path(a.output_dir or ("logs/"+prefix+"-"+datetime.datetime.now().strftime("%Y%m%d-%H%M%S")))
     tasks=task_factory(a,folder)
+    train_name=experiment+"-train"
+    if not tasks or tasks[0][0]!=train_name:
+        raise ValueError("First launcher task must be "+train_name)
+    if a.reuse_trained_checkpoint:
+        checkpoint=Path(a.reuse_trained_checkpoint).expanduser().resolve()
+        if not a.dry_run and not checkpoint.is_file():
+            p.error(f"Existing checkpoint not found: {checkpoint}")
+        tasks=reuse_tasks(tasks,checkpoint,train_name)
     if a.dry_run:
         for name,cmd in tasks:
             print(name,cmd)
@@ -169,17 +223,19 @@ def main(task_factory=make_tasks, experiment="v21",description=__doc__,add_args=
     status_path=folder/"status.json"
     # Train V21 immediately on one idle GPU. V20 tasks run in parallel;
     # V21 evaluations are released only after the checkpoint job succeeds.
-    train_name=experiment+"-train"
-    if not tasks or tasks[0][0]!=train_name:
-        raise ValueError("First launcher task must be "+train_name)
-    dependent=[t for t in tasks[1:] if t[0].startswith(experiment+"-")]
-    ready=[tasks[0]]+[t for t in tasks[1:] if t not in dependent]
+    if a.reuse_trained_checkpoint:
+        dependent=[]
+        ready=list(tasks)
+        print(f"Reusing trained checkpoint: {checkpoint}",flush=True)
+    else:
+        dependent=[t for t in tasks[1:] if t[0].startswith(experiment+"-")]
+        ready=[tasks[0]]+[t for t in tasks[1:] if t not in dependent]
     pending={}
     available=list(free)
     results=[]
 
     def save():
-        status=dict(mode=a.mode,folder=str(folder),queued=[t[0] for t in ready+dependent],
+        status=dict(mode=a.mode,folder=str(folder),reused_checkpoint=str(checkpoint) if a.reuse_trained_checkpoint else None,queued=[t[0] for t in ready+dependent],
                     running=[dict(name=t[0],gpu=g["index"]) for g,t in pending.values()],
                     results=results)
         tmp=status_path.with_suffix(".tmp")
@@ -192,7 +248,7 @@ def main(task_factory=make_tasks, experiment="v21",description=__doc__,add_args=
                 task=ready.pop(0)
                 gpu=available.pop(0)
                 print(f"START {task[0]} on physical GPU {gpu['index']}",flush=True)
-                pending[pool.submit(execute,task,gpu,folder,a.max_idle_memory)]=(gpu,task)
+                pending[pool.submit(execute,task,gpu,folder,a.max_idle_memory,a.gpu_idle_grace)]=(gpu,task)
             save()
             if not pending:
                 break
