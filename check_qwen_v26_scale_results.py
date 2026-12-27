@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from qwen_v26_scale_oracle import audited_oracle,execution_policy
 
 
 def audit_rows(data,minimum_repeats):
@@ -29,6 +30,7 @@ def seed_record(accuracy,comparison,model,dtype,seed):
         and all(e.get("target")==model and e.get("dtype")==dtype and e.get("training_seed")==seed for e in (ea,ec))
         and ea.get("model_revision")==ec.get("model_revision")
         and ea.get("requested_revision")==ec.get("requested_revision")
+        and execution_policy(ca)==execution_policy(cc)
         and ca.get("suite")=="fast" and cc.get("suite")=="confirmation" and cc.get("source")=="latent")
     ci=c.get("paired_95pct_interval_vs_optimized_greedy") or {}
     controls=all(d.get("summary",{}).get(n,{}).get("all_exact",False)
@@ -47,7 +49,8 @@ def seed_record(accuracy,comparison,model,dtype,seed):
         speedup=c.get("speedup_vs_optimized_greedy"),interval=ci,accuracy=a.get("accuracy"),
         accepted=c.get("accepted"),teacher_tokens=ea.get("training_config",{}).get("teacher_tokens"),
         corpus_sha256=ea.get("corpus",{}).get("local_corpus_sha256"),
-        requested_revision=ea.get("requested_revision"),resolved_revision=ea.get("model_revision"))
+        requested_revision=ea.get("requested_revision"),resolved_revision=ea.get("model_revision"),
+        execution_policy=execution_policy(ca))
 
 
 def multi_seed(records,expected_seeds):
@@ -55,9 +58,10 @@ def multi_seed(records,expected_seeds):
     hashes={r["checkpoint"] for r in records if r["checkpoint"]}
     corpora={r["corpus_sha256"] for r in records};budgets={r["teacher_tokens"] for r in records}
     revisions={(r.get("requested_revision"),r.get("resolved_revision")) for r in records}
+    policies={json.dumps(r.get("execution_policy"),sort_keys=True) for r in records}
     complete=(len(wanted)>=3 and actual==wanted and len(records)==len(wanted)
         and len(hashes)==len(wanted) and len(corpora)==1 and None not in corpora
-        and len(budgets)==1 and None not in budgets and len(revisions)==1)
+        and len(budgets)==1 and None not in budgets and len(revisions)==1 and len(policies)==1)
     return dict(complete=complete,revision_pinned=bool(len(revisions)==1 and next(iter(revisions))[0]),all_accuracy_pass=bool(complete and all(r["accuracy_pass"] for r in records)),
         independent_speedup_confirmed=bool(complete and all(r["confirmed"] for r in records)),
         two_x_confirmed=bool(complete and all(r["confirmed_2x"] for r in records)),
@@ -79,25 +83,31 @@ def main():
         for file in sorted(folder.glob("*-oracle.json")):
             d=json.loads(file.read_text())
             print("\n",file.name,d["environment"]["target"],d["environment"]["dtype"],"native greedy",d["environment"]["native_greedy"]["selected"])
+            print("Execution policy:",execution_policy(d.get("config",{})))
             candidates=[]
             for name,r in d["summary"].items():
                 if r.get("completed")!=r.get("expected") or not r.get("all_exact"):continue
-                if name.startswith("oracle_") and r.get("controlled_fraction")==1. and not r.get("physical_delay_ms") and r.get("acceptance")==1.:
+                if name.startswith("oracle_") and r.get("controlled_fraction")==1. and not r.get("physical_delay_ms") and r.get("acceptance")==1. and audited_oracle(d,name):
                     candidates.append((r["speedup_vs_optimized_greedy"],name,r))
             if candidates:
                 speed,name,row=max(candidates,key=lambda x:x[0])
                 print(f"Best measured perfect oracle: {name} {speed:.3f}x, {row['tps']:.1f} tok/s (oracle only)")
                 for dly in row.get("projected_delay_sensitivity",[]):
                     print(f"  add {dly['delay_ms']:g} ms/proposal -> projected {dly['speedup_vs_optimized_greedy']:.3f}x")
-            else:print("No complete exact perfect oracle")
+            else:print("No complete exact perfect oracle with matching greedy controls and token-level audit")
             if d.get("skipped"):print("Skipped:",d["skipped"])
         for file in sorted(folder.glob("*-compare.json")):
             d=json.loads(file.read_text());print("\n",file.name)
+            if not all(d["summary"].get(n,{}).get("all_exact") for n in ("baseline","optimized_greedy")):
+                print("WARNING: greedy control mismatch; all speed ratios are diagnostic/invalid for claims.")
             for name,r in d["summary"].items():
                 print(f"{name:25s} {r['completed']}/{r['expected']} exact={r['all_exact']} "
                     f"speed={r.get('speedup_vs_optimized_greedy',0):.3f}x accepted={r.get('accepted')} CI={r.get('paired_95pct_interval_vs_optimized_greedy')}")
             if d.get("skipped"):print("Skipped:",d["skipped"])
-        if m.get("stage") in ("confirm","smoke"):
+        for file in sorted(folder.glob("*-accuracy.json")):
+            d=json.loads(file.read_text());r=d.get("summary",{}).get("v26_adaptive",{})
+            print(file.name,"exact=",r.get("all_exact"),"accuracy=",r.get("accuracy"),"baseline=",r.get("baseline_accuracy"),"completed=",r.get("completed"),"regressions=",r.get("regressions"))
+        if m.get("stage") in ("confirm","smoke","retest"):
             for label,model in m["models"].items():
                 records=[]
                 for seed in m["seeds"]:

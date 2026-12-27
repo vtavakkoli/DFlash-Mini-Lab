@@ -3,7 +3,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
-from qwen_v26_scale_oracle import benchmark,injected_block,lookup,delay_projection,oracle_cases
+from qwen_v26_scale_oracle import benchmark,injected_block,lookup,delay_projection,oracle_cases,audited_oracle,execution_policy
 from qwen_v26_scale_cuda import greedy
 from qwen_v26_scale_corpus import write_corpus,records
 from qwen_v26_corpus import confirmation_cases
@@ -85,18 +85,47 @@ class TestPlan(unittest.TestCase):
         a=p.parse_args(["--stage","smoke"]);launch_check(p,a)
         jobs=make_tasks(a,Path("logs/test"),["0.8b"])
         self.assertEqual(len(jobs),4)
+        self.assertIn("--no-native-greedy",jobs[0]["cmd"])
+        self.assertIn("--no-last-logits",jobs[0]["cmd"])
         self.assertIn("ceiling",jobs[0]["cmd"])
         self.assertTrue(all(j["name"].startswith("0.8b") for j in jobs))
+
+    def test_retest_reuses_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint=Path(tmp)/"checkpoint.pt";checkpoint.touch()
+            p=launch_parser();a=p.parse_args(["--stage","retest","--models","0.8b","--seeds","2601","--reuse-checkpoint",str(checkpoint)])
+            launch_check(p,a);jobs=make_tasks(a,Path(tmp)/"run",["0.8b"])
+            self.assertEqual(len(jobs),3)
+            self.assertFalse(any(j["name"].endswith("-train") for j in jobs))
+            for j in jobs:
+                self.assertEqual(j["deps"],[])
+                if not j["name"].endswith("-oracle"):
+                    self.assertIn(str(checkpoint.resolve()),j["cmd"])
 
     def test_oracle_gate(self):
         m=dict(completed=10,expected=10,all_exact=True,controlled_fraction=1.,physical_delay_ms=0.,
                accepted=100,acceptance=1.,speedup_vs_optimized_greedy=2.3)
-        data=dict(environment=dict(target=MODELS["2b"],dtype="bfloat16"),
-            config=dict(experiment="oracle",suite="ceiling",repeats=2,limit=5,tokens=128),
-            summary={"baseline":m,"optimized_greedy":m,"oracle_full_w8_p1":m})
+        name="oracle_full_w8_p1"
+        rows=[dict(question=q,repeat=j,baseline_ids=[1,2],optimized_greedy_ids=[1,2],
+            oracle_full_w8_p1_ids=[1,2],baseline_exact=True,optimized_greedy_exact=True,oracle_full_w8_p1_exact=True,
+            oracle_full_w8_p1=dict(controlled_fraction=1.,proposed=1,accepted=1))
+            for _,q,_ in oracle_cases()[:5] for j in range(2)]
+        data=dict(environment=dict(target=MODELS["2b"],dtype="bfloat16"),expected=10,rows=rows,
+            config=dict(experiment="oracle",suite="ceiling",repeats=2,limit=5,tokens=128,native_greedy=False,last_logits=False),
+            summary={"baseline":m,"optimized_greedy":m,name:m})
         self.assertEqual(oracle_admission(data,MODELS["2b"],"bfloat16",2.)[0],2.3)
         self.assertIsNone(oracle_admission(data,MODELS["2b"],"float32",2.))
         self.assertIsNone(oracle_admission(data,MODELS["2b"],"bfloat16",2.5))
+        policy=execution_policy(data["config"])
+        self.assertIsNotNone(oracle_admission(data,MODELS["2b"],"bfloat16",2.,policy=policy))
+        self.assertIsNone(oracle_admission(data,MODELS["2b"],"bfloat16",2.,policy=dict(policy,native_greedy=True)))
+        rows[0]["optimized_greedy_ids"]=[1,3]
+        self.assertFalse(audited_oracle(data,name))
+        self.assertIsNone(oracle_admission(data,MODELS["2b"],"bfloat16",2.))
+        rows[0]["optimized_greedy_ids"]=[1,2]
+        rows[0]["oracle_full_w8_p1"]["accepted"]=0
+        self.assertFalse(audited_oracle(data,name))
+        rows[0]["oracle_full_w8_p1"]["accepted"]=1
         data["config"]["repeats"]=1
         self.assertIsNone(oracle_admission(data,MODELS["2b"],"bfloat16",2.))
 
@@ -111,6 +140,10 @@ class TestClaims(unittest.TestCase):
         self.assertFalse(s["oracle_full_w8_p1"]["eligible_for_speedup_claim"])
         self.assertAlmostEqual(s["oracle_full_w8_p1"]["speedup_vs_optimized_greedy"],2.5)
         self.assertEqual(len(s["oracle_full_w8_p1"]["projected_delay_sensitivity"]),2)
+        rows[0]["optimized_greedy_exact"]=False
+        invalid=summarize(rows,["baseline","optimized_greedy","oracle_full_w8_p1"],3,[0.,1.])
+        self.assertFalse(invalid["oracle_full_w8_p1"]["matched_controls_exact"])
+        self.assertIsNone(invalid["oracle_full_w8_p1"]["paired_95pct_interval_vs_optimized_greedy"])
 
     def test_multi_seed(self):
         records=[]

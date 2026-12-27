@@ -79,7 +79,7 @@ def greedy(forward,prompt,n,eos,sync=lambda:None):
         proposed=0,accepted=0,rounds=0,replay_tokens=0,checkpoint_commits=0)
 
 
-def calibrate(model,tok,device,contexts,repeats=2,last_logits=True,enabled=True):
+def calibrate(model,tok,device,contexts,repeats=2,last_logits=False,enabled=False):
     """Compare native greedily decoded IDs to original, then choose on only
     calibration data. The selection is frozen before independent prompts."""
     import torch
@@ -88,8 +88,15 @@ def calibrate(model,tok,device,contexts,repeats=2,last_logits=True,enabled=True)
         return None,dict(selected="original",reason="disabled or no supported Triton hook",rows=rows)
     sync=lambda:torch.cuda.synchronize(device)
     forward=TargetForward(model,device,False,last_logits)
+    raw=TargetForward(model,device,False,False)
+    # Separate authored calibration sequences; not held-out evaluation prompts.
+    steps=48
     texts=("A calibration device records measurements in a notebook. ",
-           "A reader compares two neutral descriptions of a process. ")
+           "A reader compares two neutral descriptions of a process. ",
+           "Explain how a compass and a printed map can be used together. ",
+           "A dialogue between a baker and a chemist about yeast begins: ",
+           "List the practical steps for organizing a collection of books. ",
+           "Describe a simple experiment for comparing the strength of paper. ")
     with torch.inference_mode():
         for length in contexts:
             for text in texts:
@@ -97,21 +104,21 @@ def calibrate(model,tok,device,contexts,repeats=2,last_logits=True,enabled=True)
                 prompt=(words*((length+len(words)-1)//len(words)))[:length]
                 before=d.hits;ordinary=[];candidate=[];exact=True;error=None
                 try:
-                    ref,_=greedy(forward,prompt,12,set(),sync)
-                    with d.enabled():trial,_=greedy(forward,prompt,12,set(),sync)
+                    ref,_=greedy(raw,prompt,steps,set(),sync)
+                    with d.enabled():trial,_=greedy(forward,prompt,steps,set(),sync)
                     exact=ref==trial
                     for i in range(repeats):
                         order=("original","native") if i%2==0 else ("native","original")
                         for name in order:
                             with (d.enabled() if name=="native" else contextlib.nullcontext()):
-                                ids,m=greedy(forward,prompt,12,set(),sync)
+                                ids,m=greedy(forward,prompt,steps,set(),sync)
                             exact=exact and ids==ref
                             (candidate if name=="native" else ordinary).append(m["seconds"])
                 except Exception as exc:
                     exact=False;error=f"{type(exc).__name__}: {str(exc)[:240]}"
                     if "out of memory" in str(exc).lower():torch.cuda.empty_cache()
                 hits=d.hits-before
-                rows.append(dict(context=length,calibration_text=text,exact=exact and hits>0,kernel_calls=hits,
+                rows.append(dict(context=length,calibration_text=text,tokens=steps,exact=exact and hits>0,kernel_calls=hits,
                     original_seconds=statistics.median(ordinary) if ordinary else None,
                     native_seconds=statistics.median(candidate) if candidate else None,error=error))
     admit=bool(rows and all(r["exact"] and r["native_seconds"] is not None

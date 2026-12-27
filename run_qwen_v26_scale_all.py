@@ -12,13 +12,15 @@ import sys
 import time
 from pathlib import Path
 from qwen_v26_scale_corpus import write_corpus
+from qwen_v26_scale_oracle import audited_oracle,execution_policy
 from qwen_v24_train import atomic_json
 from run_qwen_v20_v21_all import inventory,visible,idle,execute
 
 MODELS={"0.8b":"Qwen/Qwen3.5-0.8B","2b":"Qwen/Qwen3.5-2B","4b":"Qwen/Qwen3.5-4B"}
 
 
-def oracle_admission(data,model,dtype,threshold,revision=None):
+def oracle_admission(data,model,dtype,threshold,revision=None,policy=None):
+    if policy is not None and execution_policy(data.get("config",{}))!=policy:return None
     if (data.get("environment",{}).get("target")!=model
         or data.get("environment",{}).get("dtype")!=dtype
         or data.get("environment",{}).get("requested_revision")!=revision
@@ -30,6 +32,7 @@ def oracle_admission(data,model,dtype,threshold,revision=None):
         if not m.get("all_exact") or m.get("completed")!=m.get("expected") or not m.get("completed"):return None
     good=[(m["speedup_vs_optimized_greedy"],name) for name,m in data.get("summary",{}).items()
         if name.startswith("oracle_") and m.get("all_exact") and m.get("completed")==m.get("expected")
+        and audited_oracle(data,name)
         and m.get("controlled_fraction")==1. and m.get("physical_delay_ms")==0.
         and m.get("accepted",0)>0 and m.get("acceptance")==1.
         and m.get("speedup_vs_optimized_greedy",0)>=threshold]
@@ -38,11 +41,15 @@ def oracle_admission(data,model,dtype,threshold,revision=None):
 
 def parser():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--stage",choices=["smoke","oracle","confirm"],default="oracle")
+    p.add_argument("--stage",choices=["smoke","retest","oracle","confirm"],default="oracle")
     p.add_argument("--models",nargs="+",choices=list(MODELS),default=list(MODELS))
     p.add_argument("--gpus",nargs="+",default=["auto"])
     p.add_argument("--revision",action="append",default=[],metavar="LABEL=SHA",help="Optional pinned target revision, repeat for each size")
     p.add_argument("--dtype",choices=["float32","bfloat16"],default="bfloat16")
+    p.add_argument("--native-greedy",action=argparse.BooleanOptionalAction,default=False)
+    p.add_argument("--last-logits",action=argparse.BooleanOptionalAction,default=False)
+    p.add_argument("--verify-backend",choices=["auto","original","triton","native"],default="auto")
+    p.add_argument("--checkpoint-mode",choices=["auto","off"],default="auto")
     p.add_argument("--seeds",nargs="+",type=int,default=[2601,2602,2603])
     p.add_argument("--python",default=sys.executable)
     p.add_argument("--teacher-tokens",type=int,default=262144)
@@ -51,6 +58,7 @@ def parser():
     p.add_argument("--min-validation-examples",type=int,default=2000)
     p.add_argument("--teacher-max-new",type=int,default=256);p.add_argument("--block",type=int,default=8)
     p.add_argument("--dim",type=int,default=192);p.add_argument("--shortlist",type=int,default=8192);p.add_argument("--batch-size",type=int,default=32)
+    p.add_argument("--reuse-checkpoint",type=Path,help="Existing checkpoint for stage retest (one model/seed, no retraining)")
     p.add_argument("--natural-jsonl",help="Optional authorized external documents, JSONL")
     p.add_argument("--oracle-run",type=Path,help="Previous completed oracle directory")
     p.add_argument("--min-oracle-speedup",type=float,default=2.)
@@ -94,10 +102,15 @@ def check_args(p,a):
     if a.stage=="confirm" and not a.oracle_run and not a.override_oracle_gate:
         p.error("confirmation requires --oracle-run (or an explicit --override-oracle-gate)")
     if a.natural_jsonl and not Path(a.natural_jsonl).is_file():p.error("natural JSONL not found")
+    if a.stage=="retest":
+        if len(a.models)!=1 or len(a.seeds)!=1 or not a.reuse_checkpoint or not a.reuse_checkpoint.is_file():
+            p.error("retest requires one --models label, one --seeds value and an existing --reuse-checkpoint")
+        if a.natural_jsonl:p.error("retest does not train a corpus")
+    elif a.reuse_checkpoint:p.error("--reuse-checkpoint requires --stage retest")
 
 
 def make_tasks(a,folder,labels):
-    tasks=[];smoke=a.stage=="smoke"
+    tasks=[];smoke=a.stage in ("smoke","retest");retest=a.stage=="retest"
     def add(name,cmd,deps=(),artifact=None):
         tasks.append(dict(name=name,cmd=cmd,deps=list(deps),artifact=str(artifact) if artifact else None))
     for label in labels:
@@ -105,18 +118,21 @@ def make_tasks(a,folder,labels):
         common=[a.python,"-u","run_qwen_v26_scale.py","--gpu","0","--model",target,"--dtype",a.dtype,
                 "--profile-widths",*map(str,a.profile_widths),"--profile-contexts",*map(str,[64] if smoke else a.profile_contexts),
                 "--profile-repeats",str(a.profile_repeats),"--checkpoint-budget-mb",str(a.checkpoint_budget_mb)]
+        common+=["--native-greedy" if a.native_greedy else "--no-native-greedy",
+                 "--last-logits" if a.last_logits else "--no-last-logits",
+                 "--verify-backend",a.verify_backend,"--checkpoint-mode",a.checkpoint_mode]
         revision=getattr(a,"revisions",{}).get(label)
         if revision:common+=["--model-revision",revision]
-        if a.stage in ("oracle","smoke"):
+        if a.stage in ("oracle","smoke","retest"):
             name=f"{label}-oracle";output=folder/(name+".json")
             add(name,common+["--experiment","oracle","--suite","ceiling","--limit",str(1 if smoke else a.oracle_limit),
                 "--tokens",str(32 if smoke else a.oracle_tokens),"--repeats",str(1 if smoke else a.oracle_repeats),
                 "--oracle-widths",*map(str,[2,4,8] if smoke else [2,4,8,16,32]),
                 "--fractions",*map(str,[0.,.5,1.] if smoke else [0.,.25,.5,.75,1.]),
                 "--physical-delay-ms",str(0. if smoke else a.physical_delay_ms),"--output",str(output)],artifact=output)
-        if a.stage not in ("confirm","smoke"):continue
+        if a.stage not in ("confirm","smoke","retest"):continue
         for seed in a.seeds[:1] if smoke else a.seeds:
-            stem=f"{label}-seed{seed}";checkpoint=folder/(stem+"-latent.pt")
+            stem=f"{label}-seed{seed}";checkpoint=a.reuse_checkpoint.resolve() if retest else folder/(stem+"-latent.pt")
             train=stem+"-train"
             cmd=[a.python,"-u","run_qwen_v26.py","--gpu","0","--model",target,"--dtype",a.dtype,"--train-only",
                 "--checkpoint",str(checkpoint),"--seed",str(seed),"--teacher-tokens",str(2048 if smoke else a.teacher_tokens),
@@ -127,7 +143,7 @@ def make_tasks(a,folder,labels):
                 "--shortlist",str(a.shortlist),"--batch-size",str(a.batch_size),
                 "--corpus-file",str(folder/"scale-corpus.jsonl")]
             if revision:cmd+=["--model-revision",revision]
-            add(train,cmd,artifact=checkpoint)
+            if not retest:add(train,cmd,artifact=checkpoint)
             for exp,suite,limit,tokens,repeats in [
                 ("accuracy","fast",2 if smoke else 50,32 if smoke else 64,1),
                 ("compare","confirmation",2 if smoke else 50,32 if smoke else a.confirmation_tokens,1 if smoke else a.confirmation_repeats)]:
@@ -136,7 +152,7 @@ def make_tasks(a,folder,labels):
                     "--repeats",str(repeats),"--seed",str(seed),"--source","latent","--checkpoint",str(checkpoint),
                     "--output",str(output),"--hf-baselines" if a.hf_baselines else "--no-hf-baselines"]
                 if label!="0.8b" and exp=="compare" and a.hf_baselines:cmd+=["--assistant-model",MODELS["0.8b"]]
-                add(name,cmd,(train,),output)
+                add(name,cmd,() if retest else (train,),output)
     return tasks
 
 
@@ -168,7 +184,7 @@ def main():
         admitted=[]
         for label in labels:
             path=a.oracle_run/(label+"-oracle.json")
-            result=oracle_admission(json.loads(path.read_text()),MODELS[label],a.dtype,a.min_oracle_speedup,a.revisions.get(label)) if path.is_file() else None
+            result=oracle_admission(json.loads(path.read_text()),MODELS[label],a.dtype,a.min_oracle_speedup,a.revisions.get(label),execution_policy(vars(a))) if path.is_file() else None
             admission[label]=result
             if result is not None or a.override_oracle_gate:admitted.append(label)
         labels=admitted
@@ -192,10 +208,10 @@ def main():
     print("Idle visible physical GPUs:",[g["index"] for g in free],flush=True)
     if not free:p.error("no idle GPUs")
     folder.mkdir(parents=True)
-    corpus=write_corpus(folder/"scale-corpus.jsonl",a.natural_jsonl) if a.stage!="oracle" else None
+    corpus=write_corpus(folder/"scale-corpus.jsonl",a.natural_jsonl) if a.stage not in ("oracle","retest") else None
     atomic_json(folder/"manifest.json",dict(stage=a.stage,models={l:MODELS[l] for l in labels},
-        requested_models=a.models,seeds=a.seeds[:1] if a.stage=="smoke" else a.seeds,dtype=a.dtype,
-        revisions=a.revisions,oracle_admission=admission,oracle_override=a.override_oracle_gate,corpus=corpus,tasks=tasks,quota=quota))
+        requested_models=a.models,seeds=a.seeds[:1] if a.stage in ("smoke","retest") else a.seeds,dtype=a.dtype,
+        reused_checkpoint=str(a.reuse_checkpoint.resolve()) if a.reuse_checkpoint else None,revisions=a.revisions,execution_policy=execution_policy(vars(a)),oracle_admission=admission,oracle_override=a.override_oracle_gate,corpus=corpus,tasks=tasks,quota=quota))
     queued=list(tasks);running={};results={};available=list(free);blocked=set()
     def save():
         atomic_json(folder/"status.json",dict(stage=a.stage,queued=[t["name"] for t in queued],

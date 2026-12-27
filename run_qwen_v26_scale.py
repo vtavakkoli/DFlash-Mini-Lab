@@ -40,11 +40,13 @@ def parser():
     p.add_argument("--profile-repeats",type=int,default=1)
     p.add_argument("--verify-backend",choices=["auto","original","triton","native"],default="auto")
     p.add_argument("--snapshot-mode",choices=["auto","full"],default="auto")
-    p.add_argument("--last-logits",action=argparse.BooleanOptionalAction,default=True)
+    p.add_argument("--last-logits",action=argparse.BooleanOptionalAction,default=False,
+                   help="Experimental last-logits prefill; opt in and require independent exactness")
     p.add_argument("--checkpoint-mode",choices=["auto","off"],default="auto")
     p.add_argument("--checkpoint-max-width",type=int,default=9)
     p.add_argument("--checkpoint-budget-mb",type=int,default=256)
-    p.add_argument("--native-greedy",action=argparse.BooleanOptionalAction,default=True)
+    p.add_argument("--native-greedy",action=argparse.BooleanOptionalAction,default=False,
+                   help="Experimental single-token kernel; opt in only after matched exactness checks")
     p.add_argument("--trace-cuda",action="store_true")
     p.add_argument("--checkpoint",help="Trained V26 checkpoint; required for compare/accuracy")
     p.add_argument("--source",choices=["latent","combined"],default="latent")
@@ -112,7 +114,7 @@ def summarize(rows,methods,expected,delays):
         rounds=sum(r[name].get("rounds",0) or 0 for r in group)
         counts_known=all(r[name].get("proposed") is not None and r[name].get("accepted") is not None for r in group)
         rounds_known=all(r[name].get("rounds") is not None for r in group)
-        valid=exact and len(group)==expected and all(r.get("optimized_greedy_exact",False) for r in group)
+        valid=exact and len(group)==expected and all(r.get("baseline_exact",False) and r.get("optimized_greedy_exact",False) for r in group)
         oracle=name.startswith("oracle_")
         accuracy_rows=[r for r in group if r.get("baseline_correct") is not None]
         regressions=sum(bool(r["baseline_correct"] and not r.get(name+"_correct")) for r in accuracy_rows)
@@ -124,7 +126,7 @@ def summarize(rows,methods,expected,delays):
             accepted_per_round=accepted/max(1,rounds) if counts_known and rounds_known else None,rounds=rounds if rounds_known else None,
             regressions=regressions,accuracy=sum(bool(r.get(name+"_correct")) for r in accuracy_rows)/len(accuracy_rows) if accuracy_rows else None,
             baseline_accuracy=sum(bool(r["baseline_correct"]) for r in accuracy_rows)/len(accuracy_rows) if accuracy_rows else None,
-            diagnostics_only=oracle,eligible_for_speedup_claim=bool(valid and not oracle and not regressions and ci and ci["low"]>1
+            diagnostics_only=oracle,matched_controls_exact=bool(valid),eligible_for_speedup_claim=bool(valid and not oracle and not regressions and ci and ci["low"]>1
                 and name not in ("baseline","optimized_greedy","hf_greedy") and (name.startswith("hf_") or accepted>0)),
             replay_tokens=sum(r[name].get("replay_tokens",0) or 0 for r in group),
             replay_tokens_avoided=sum(r[name].get("replay_tokens_avoided",0) or 0 for r in group),
@@ -140,7 +142,7 @@ def summarize(rows,methods,expected,delays):
                     for d in delay_projection(seconds,rounds,delays)]
         out[name]=info
     primary=out.get("v26_adaptive")
-    if primary and primary.get("all_exact") and primary.get("completed")==expected:
+    if primary and primary.get("matched_controls_exact") and primary.get("completed")==expected:
         primary["paired_comparators"]={}
         for name,other in out.items():
             if name in ("v26_adaptive","baseline","optimized_greedy") or name.startswith("oracle_"):continue
@@ -200,6 +202,7 @@ def main():
     raw=TargetForward(model,device,False,False);forward=TargetForward(model,device,False,a.last_logits)
     native,native_report=calibrate(model,tok,device,a.profile_contexts,a.profile_repeats,a.last_logits,a.native_greedy)
     print("Native greedy:",native_report["selected"],native_report["reason"],flush=True)
+    print(f"Execution policy: last_logits={a.last_logits} native_greedy={a.native_greedy} verify_backend={a.verify_backend} checkpoint_mode={a.checkpoint_mode}",flush=True)
     def native_context():return native.enabled() if native else contextlib.nullcontext()
     full={w for w in a.profile_widths if all(r["exact"] for r in report["rounds"] if r["width"]==w and r["mode"]=="full")
           and any(r["width"]==w and r["mode"]=="full" for r in report["rounds"])}
@@ -283,7 +286,7 @@ def main():
         assistant=dict(model=a.assistant_model,revision=getattr(assistant.config,"_commit_hash",None),
             parameters=sum(x.numel() for x in assistant.parameters())) if assistant is not None else None,gpu=torch.cuda.get_device_name(device),
         torch=str(torch.__version__),transformers=transformers.__version__,cuda=torch.version.cuda,
-        native_greedy=native_report,verification_backend=cuda["selected_backend"],checkpoint_widths=sorted(cp.widths),
+        native_greedy=native_report,execution_policy=dict(native_greedy=a.native_greedy,last_logits=a.last_logits,verify_backend=a.verify_backend,checkpoint_mode=a.checkpoint_mode),verification_backend=cuda["selected_backend"],checkpoint_widths=sorted(cp.widths),
         full_widths=sorted(full),unavailable_oracle_widths={"full":sorted(set(a.oracle_widths)-full),
         "checkpoint":sorted(set(a.oracle_widths)-cp.widths)},checkpoint_sha256=digest(a.checkpoint) if a.checkpoint else None,
         training_seed=payload["training_config"]["seed"] if payload else None,
@@ -335,7 +338,7 @@ def main():
                         row[name]=dict(seconds=None,error=skipped[name]);row[name+"_exact"]=False
                         if "out of memory" in str(exc).lower():torch.cuda.empty_cache()
                     if not row[name+"_exact"]:
-                        print(f"V26 scale NOT EXACT/UNSUPPORTED {name} case={i+1} {row[name].get('error',row.get(name+'_mismatch'))}",flush=True)
+                        print(f"V26 scale NOT EXACT/UNSUPPORTED {name} case={i+1} {(row[name].get('error') or row.get(name+'_mismatch') or "exact-control gate failed")}",flush=True)
                 rows.append(row);summary=summarize(rows,methods,expected,a.delay_ms)
                 atomic_json(a.output,dict(config=vars(a),environment=environment,expected=expected,skipped=skipped,
                     summary=summary,rows=rows))

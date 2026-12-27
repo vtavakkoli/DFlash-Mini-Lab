@@ -130,3 +130,48 @@ def benchmark(forward,prompt,n,eos,snapshot,truth=None,width=8,fraction=1.,mode=
     for k in ("target_calls","rounds","proposed","accepted","replays","replay_tokens","checkpoint_commits","replay_tokens_avoided"):
         result[k]=counts[k]
     return out,result
+
+
+def audited_oracle(data,name):
+    """Return whether a complete diagnostic has identical raw token IDs.
+
+    Check both greedy controls as well as the actual candidate, not merely
+    the candidate's summary. Valid for smoke (one prompt), while admission
+    separately imposes the larger screening budget.
+    """
+    summary=data.get("summary",{})
+    rows=data.get("rows",[])
+    n=data.get("expected")
+    config=data.get("config",{})
+    if not isinstance(n,int) or n<1 or len(rows)!=n:
+        return False
+    if n!=min(len(CEILING_PROMPTS),config.get("limit",0))*config.get("repeats",0):
+        return False
+    expected={(q,r) for q in CEILING_PROMPTS[:config["limit"]] for r in range(config["repeats"])}
+    seen={(r.get("question"),r.get("repeat")) for r in rows}
+    if seen!=expected:return False
+    for method in ("baseline","optimized_greedy",name):
+        m=summary.get(method,{})
+        if not m.get("all_exact") or m.get("completed")!=n or m.get("expected")!=n:
+            return False
+    for r in rows:
+        ref=r.get("baseline_ids")
+        if not isinstance(ref,list) or not ref:return False
+        for method in ("baseline","optimized_greedy",name):
+            if (r.get(method+"_ids")!=ref or not r.get(method+"_exact")
+                or not r.get(method,{}).get("exact_control",True)):
+                return False
+        if name.startswith("oracle_"):
+            m=r.get(name,{})
+            if m.get("controlled_fraction")==1. and m.get("proposed")!=m.get("accepted"):
+                return False
+    return True
+
+
+def execution_policy(config):
+    """Old diagnostic files retain their explicit flags; never infer that
+    their native/last-logits path matches the new safe defaults."""
+    return dict(native_greedy=config.get("native_greedy",True),
+                last_logits=config.get("last_logits",True),
+                verify_backend=config.get("verify_backend","auto"),
+                checkpoint_mode=config.get("checkpoint_mode","auto"))

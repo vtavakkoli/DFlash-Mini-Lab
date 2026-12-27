@@ -39,7 +39,7 @@ length but did not demonstrate general-purpose 2× acceleration.
 | V26.2 | Qwen3.5-0.8B / 2B / 4B matched scaling, BF16 default; optional immutable target revisions |
 | V26.3 | Controlled first mismatch at 0/25/50/75/100% prefix survival across widths 2/4/8/16/32; additive proposal-latency projection and optional measured delay |
 | V26.4 | 262,144 teacher tokens per model/seed, 1,152 additional authored multilingual and genre-diverse prompts; optional authorized JSONL documents |
-| V26.5 | Native Triton single-token recurrent update, calibration exactness and ≥2% gain on every sampled point; original recurrent path otherwise |
+| V26.5 | Experimental native Triton single-token recurrent update, 48-token calibration exactness and ≥2% gain on every sampled point; opt-in only, original recurrent path by default |
 | V26.6 | Matched cached greedy, prompt/history lookup, HF greedy, HF prompt lookup, compatible smaller assistant decoding and optional HF native MTP; unsupported or mismatching external methods recorded, never silently substituted |
 | V26.7 | Independent FastEval-50 and 50-topic-balanced confirmation prompts × 2 repeats for each of three training seeds, checkpoint/corpus/accuracy gates, paired topic-cluster intervals |
 
@@ -68,7 +68,45 @@ nohup .venv-qcenn/bin/python -u run_qwen_v26_scale_all.py \
   --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
 ```
 
-When smoke passes, run the three matched target ceilings:
+#### BF16 exactness correction and checkpoint-only retest
+
+The first BF16 scaling smoke revealed a divergence at generation offset 12
+in both the experimental optimized greedy control and V26. The original
+cached greedy and HF greedy paths agreed. Native T=1 recurrent and last-logit
+projection were both active on that run; the logs do not isolate which
+optimization caused the mismatch. Both are now **disabled by default** for
+the scaling track. Explicit `--native-greedy` and `--last-logits` remain
+experimental options. The native preflight now uses six disjoint calibration
+texts, 48 generated tokens, and the original full-logit control. Numerical
+block verification is still audited separately; mismatches are rejected,
+not hidden or treated as valid speedups.
+
+To retest the failed smoke without collecting teacher tokens or retraining,
+use the existing BF16 checkpoint. The retest schedules only the oracle,
+accuracy, and comparative evaluation jobs on idle GPUs:
+
+```bash
+OLD=logs/v26-scale-smoke-20261227-162128
+RUN=logs/v26-scale-retest-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_scale_all.py \
+  --stage retest --models 0.8b --seeds 2601 --gpus auto --dtype bfloat16 \
+  --reuse-checkpoint "$OLD/0.8b-seed2601-latent.pt" \
+  --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v26_scale_results.py '$RUN'"
+```
+
+The two-prompt retest is a correctness smoke, not independent confirmation.
+Do not overwrite the old results or stop other running GPU jobs. A prior
+oracle run with the experimental execution flags is a separate diagnostic
+and cannot admit a default-policy confirmation. The gate now checks every
+recorded reference/control/candidate token sequence, prompt and repeat count,
+and matching execution flags. Rerun the full oracle under the same policy
+as confirmation. If block validation still fails, diagnose with
+`--verify-backend original --checkpoint-mode off` (both launcher and runner
+accept these switches); the same flags must be used for a matched oracle and
+confirmation. This does not guarantee block exactness.
+
+When smoke or retest passes, run the three matched target ceilings:
 
 ```bash
 ORACLE=logs/v26-scale-oracle-$(date +%Y%m%d-%H%M%S)
@@ -132,9 +170,9 @@ The stronger 2× gate requires the lower bound ≥2× for each seed. Comparisons
 with HF baselines use the same target/prompts/device within each job; HF
 external acceptance counters are unavailable and not inferred.
 
-The native target recurrent kernel is experimental. It is selected only on
+The native target recurrent kernel is experimental and opt-in. It is selected only on
 successful calibration with an actual hook hit and sufficient speed gain;
-fallback is the original target. HF assisted/MTP/lookup may not support hybrid
+fallback is the original target. The last-logits optimization is likewise opt-in. HF assisted/MTP/lookup may not support hybrid
 recurrent caches with the installed Transformers stack. The local
 prompt-lookup algorithm remains a separate baseline. The oracle, delay
 projections and unsupported methods are never eligible for a real speedup
