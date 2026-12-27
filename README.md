@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -25,6 +25,120 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V26 Scaling — Performance Ceiling and Independent Confirmation
+
+This is a **separate research track** using the existing V26 predictor, not
+another architecture. Do not equate oracle performance with real speculative
+decoding speed. The completed 0.8B screening run improved held-out prefix
+length but did not demonstrate general-purpose 2× acceleration.
+
+| Priority | Implementation |
+|---|---|
+| V26.1 | Actual perfect-future oracle; authoritative block verification, exact token audit, prefill and cache costs included |
+| V26.2 | Qwen3.5-0.8B / 2B / 4B matched scaling, BF16 default; optional immutable target revisions |
+| V26.3 | Controlled first mismatch at 0/25/50/75/100% prefix survival across widths 2/4/8/16/32; additive proposal-latency projection and optional measured delay |
+| V26.4 | 262,144 teacher tokens per model/seed, 1,152 additional authored multilingual and genre-diverse prompts; optional authorized JSONL documents |
+| V26.5 | Native Triton single-token recurrent update, calibration exactness and ≥2% gain on every sampled point; original recurrent path otherwise |
+| V26.6 | Matched cached greedy, prompt/history lookup, HF greedy, HF prompt lookup, compatible smaller assistant decoding and optional HF native MTP; unsupported or mismatching external methods recorded, never silently substituted |
+| V26.7 | Independent FastEval-50 and 50-topic-balanced confirmation prompts × 2 repeats for each of three training seeds, checkpoint/corpus/accuracy gates, paired topic-cluster intervals |
+
+### Stage 1: GPU smoke and oracle study
+
+The oracle uses its **own frozen diagnostic prompt set**, disjoint from the
+independent confirmation set. It first generates the ordinary target
+continuation outside timed measurements, then passes future IDs (or deliberately
+corrupted proposals) to the real V26 verifier. The future IDs are never
+available to real methods. Every emitted sequence is compared against the
+authoritative reference. A zero-delay, full-acceptance run measures a
+configuration-specific optimistic ceiling, **not an absolute theoretical upper
+bound**. The sensitivity grid reports measured controlled prefix outcomes and
+adds specified per-proposal latencies to the observed elapsed time; those
+additional delay projections are not measured real drafter results. One
+optional physical-delay arm injects a real wall-clock delay.
+
+Start on the tested 0.8B model before downloading larger targets:
+
+```bash
+git pull origin main
+mkdir -p logs
+RUN=logs/v26-scale-smoke-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_scale_all.py \
+  --stage smoke --models 0.8b --gpus auto --dtype bfloat16 \
+  --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+```
+
+When smoke passes, run the three matched target ceilings:
+
+```bash
+ORACLE=logs/v26-scale-oracle-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_scale_all.py \
+  --stage oracle --models 0.8b 2b 4b --gpus auto --dtype bfloat16 \
+  --oracle-limit 5 --oracle-tokens 128 --oracle-repeats 2 \
+  --output-dir "$ORACLE" > "$ORACLE-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v26_scale_results.py '$ORACLE'"
+```
+
+The scheduler only uses idle allocated GPUs, respects GPU UUID locks, and
+checks filesystem space plus recognizable user-quota output (12 GiB minimum
+headroom by default; adjust after checking quota manually). The three ceiling
+jobs can run concurrently. BF16 is chosen for the 24 GB A30 GPUs; never
+compare its timing numerically to prior FP32 runs without a matched control.
+Check model download/cache capacity as actual requirements can exceed the
+headroom heuristic. The target model and checkpoint sizes and runtime peak
+allocated bytes are reported; peak bytes include all resident models and
+runtime state.
+
+### Stage 2: Oracle-gated independent multi-seed confirmation
+
+After reviewing the oracle report, run only the target models whose completed,
+exact full-acceptance oracle attained the requested speed threshold (default
+2×). A low oracle ceiling is a reason to stop, not train a new architecture.
+This admission is a point-estimate screening decision, not a significance
+claim. `--override-oracle-gate` explicitly allows negative-control studies.
+
+```bash
+RUN=logs/v26-scale-confirm-$(date +%Y%m%d-%H%M%S)
+nohup .venv-qcenn/bin/python -u run_qwen_v26_scale_all.py \
+  --stage confirm --oracle-run "$ORACLE" --models 0.8b 2b 4b \
+  --gpus auto --dtype bfloat16 --seeds 2601 2602 2603 \
+  --teacher-tokens 262144 --train-steps 3000 --finetune-steps 1500 \
+  --calibration-steps 500 --min-validation-examples 2000 \
+  --confirmation-repeats 2 --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v26_scale_results.py '$RUN'"
+```
+
+By default the enlarged corpus is authored/synthetic prompt material with
+teacher-generated continuations; it is **not** a downloaded human corpus.
+To add authorized natural text, pass
+`--natural-jsonl /path/to/documents.jsonl`. Each line is a string or an object
+with `text`, `document_id` and optional `chat` and `genre`. Document groups
+remain split-disjoint; literal held-out prompts are filtered, but semantic
+overlap is not guaranteed absent. The generated JSONL and its SHA-256 are
+retained in the manifest. Different seeds train separate checkpoints and
+split assignments using the same raw corpus. For model immutability, pass
+`--revision 0.8b=COMMIT_SHA` (repeat per target, use the actual 40-character
+SHA) to both stages; an unset revision is explicitly reported as unpinned.
+
+A complete confirmation on all three sizes schedules nine training and
+eighteen dependent accuracy/comparison jobs. It is intentionally much more
+expensive than screening. Teacher collection remains in memory until final
+training checkpoint save; quota preflight reduces, but does not eliminate,
+risk of interruption. The checker requires three distinct checkpoint hashes,
+matching corpus/budgets, paired accuracy, 50 independent prompts in at least
+ten topic clusters, at least two repeats per prompt, exact IDs, actual learned
+draft acceptance, and a lower paired 95% interval above 1× for **each** seed.
+The stronger 2× gate requires the lower bound ≥2× for each seed. Comparisons
+with HF baselines use the same target/prompts/device within each job; HF
+external acceptance counters are unavailable and not inferred.
+
+The native target recurrent kernel is experimental. It is selected only on
+successful calibration with an actual hook hit and sufficient speed gain;
+fallback is the original target. HF assisted/MTP/lookup may not support hybrid
+recurrent caches with the installed Transformers stack. The local
+prompt-lookup algorithm remains a separate baseline. The oracle, delay
+projections and unsupported methods are never eligible for a real speedup
+claim. Every real method's output IDs are independently checked.
 
 ## V26 — Prefix-Survival Speculative Decoding
 

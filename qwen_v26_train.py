@@ -178,7 +178,7 @@ def train(model,tok,device,eos,a,encode):
             compression={k:v.report() for k,v in (("context",packed.context[1]),("vocabulary",packed.out))})
         metrics["packed"]=m;print(f"packed held-out: {json.dumps(m)}",flush=True)
     print(f"Packed preflight: {reason}",flush=True)
-    payload=dict(schema=SCHEMA,model=a.model,model_revision=getattr(model.config,"_commit_hash",None),dtype=a.dtype,
+    payload=dict(schema=SCHEMA,model=a.model,requested_revision=getattr(a,"model_revision",None),model_revision=getattr(model.config,"_commit_hash",None),dtype=a.dtype,
         architecture=arch,spectral=dataclasses.asdict(spec),vocab=vocab,validation=metrics,
         weights={name:{k:v.detach().cpu() for k,v in net.state_dict().items()} for name,net in nets.items()},
         training_config=vars(a).copy(),retrieval=retrieval,train_sequences=train_sequences,
@@ -196,6 +196,7 @@ def load(model,device,a):
     import torch
     p=torch.load(a.checkpoint,map_location="cpu",weights_only=True)
     if (p["schema"]!=SCHEMA or p["model"]!=a.model or p["model_revision"]!=getattr(model.config,"_commit_hash",None)
+        or p.get("requested_revision")!=getattr(a,"model_revision",None)
         or p["dtype"]!=a.dtype or a.width>p["training_config"]["width"]):
         raise ValueError("V26 checkpoint target/schema/dtype/width mismatch")
     nets={}

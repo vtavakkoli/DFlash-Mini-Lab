@@ -60,7 +60,11 @@ def splits(seed,corpus_file=None):
         # only once even if they have different document IDs.
         from qwen_v25_corpus import confirmation_cases as old_confirmation
         from run_qwen_v16 import cases
-        held={normalized(q) for _,q,_ in confirmation_cases()+old_confirmation()+cases()}
+        from run_qwen_v17 import suite
+        from run_qwen_v15 import PROMPTS
+        from qwen_v26_scale_oracle import oracle_cases
+        held={normalized(q) for _,q,_ in confirmation_cases()+old_confirmation()+cases()+suite("generation")+suite("long")+oracle_cases()}
+        held.update(normalized(q) for q in PROMPTS)
         seen={normalized(q) for rows in out.values() for q,_ in rows}
         natural={k:[] for k in out};groups={}
         with Path(corpus_file).open(encoding="utf-8") as stream:
@@ -73,7 +77,7 @@ def splits(seed,corpus_file=None):
                 else:raise ValueError(f"invalid JSONL record {no}")
                 if not isinstance(text,str) or not text.strip():raise ValueError(f"empty document at {no}")
                 full_norm=normalized(text)
-                if any(x in full_norm for x in held if len(x)>16):continue
+                if full_norm in held or any(x in full_norm for x in held if len(x)>16):continue
                 # Deduplicate the actual bounded input, not only the full document.
                 text=text[:4000]
                 norm=normalized(text)

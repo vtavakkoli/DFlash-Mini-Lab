@@ -27,6 +27,7 @@ def parser():
         if action.dest=="methods":action.choices=METHODS;action.default=list(METHODS)
     p.set_defaults(checkpoint="logs/v26-latent.pt",output="logs/v26.json",teacher_tokens=131072,
         teacher_max_new=256,train_steps=2000,finetune_steps=1000,profile_widths=[2,3,4,5,8,9,16,32],seed=2601)
+    p.add_argument("--model-revision",help="Optional immutable target repository commit")
     p.add_argument("--free-weight",type=float,default=.7)
     p.add_argument("--survival-weight",type=float,default=.5)
     p.add_argument("--corpus-file",help="Optional local document-grouped natural-language JSONL")
@@ -155,8 +156,8 @@ def main():
     device=torch.device("cuda",a.gpu);torch.cuda.set_device(device)
     torch.backends.cuda.matmul.allow_tf32=False
     print(f"[GPU {a.gpu}] Loading {a.model} ({a.dtype})",flush=True)
-    tok=AutoTokenizer.from_pretrained(a.model)
-    model=AutoModelForCausalLM.from_pretrained(a.model,dtype=getattr(torch,a.dtype)).to(device).eval()
+    tok=AutoTokenizer.from_pretrained(a.model,revision=a.model_revision)
+    model=AutoModelForCausalLM.from_pretrained(a.model,revision=a.model_revision,dtype=getattr(torch,a.dtype)).to(device).eval()
     e=model.generation_config.eos_token_id
     eos=set(e if isinstance(e,list) else [e]) if e is not None else set()
     if tok.eos_token_id is not None:eos.add(tok.eos_token_id)
