@@ -217,6 +217,8 @@ def main():
     router=Router(model,device,snap,report,dispatch,a.margin_factor,a.strict)
     strict_router=Router(model,device,snap,report,dispatch,a.margin_factor,True)
     print("V27 admitted widths:",sorted(router.selected),flush=True)
+    if not router.selected:
+        print("WARNING: no admitted batched width; verification will use sequential fallback.",flush=True)
     payload=net=runtime=None
     if a.experiment=="eval":
         payload,net=load(model,device,a)

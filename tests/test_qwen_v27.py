@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from qwen_v27_verify import replay_plan,select_widths,verify_round,Router,choose
+from qwen_v27_verify import replay_plan,select_widths,verify_round,Router,choose,continuation_mismatch
 from qwen_v27_train import window_indices,curriculum,evaluation_cases
 from run_qwen_v27 import parser,check_args,summarize
 from run_qwen_v27_all import parser as launch_parser,check_args as launch_check,make_tasks,pilot_admission,MODELS
@@ -25,6 +25,25 @@ class FakeRouter:
         return c,p[-1],None,len(b),0,not self.replay_wrong
 
 class VerifyTests(unittest.TestCase):
+    def test_continuation_alignment(self):
+        for w in (2,4,8,16,32,33):
+            truth=list(range(100,100+w+3))
+            seen=[]
+            def single(token,cache):
+                seen.append(token)
+                return cache,[token+1],None
+            self.assertIsNone(continuation_mismatch(single,None,truth[w],truth,w))
+            self.assertEqual(seen,truth[w:w+2])
+            for bad in (0,1):
+                calls=[]
+                def wrong(token,cache):
+                    j=len(calls);calls.append(token)
+                    return cache,[token+1+(j==bad)],None
+                self.assertEqual(continuation_mismatch(wrong,None,truth[w],truth,w),
+                    dict(offset=w+bad,expected=truth[w+bad+1],actual=truth[w+bad+1]+1,stage="continuation"))
+            with self.assertRaises(ValueError):
+                continuation_mismatch(single,None,truth[w],truth[:-1],w)
+
     def test_intermediate_width_best(self):
         self.assertEqual(replay_plan({1:1,2:1.2,3:1.1,4:2.5},6),(2.2,[3,3]))
         self.assertEqual(sorted(replay_plan({1:1,2:1.2},3)[1]),[1,2])

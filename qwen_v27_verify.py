@@ -187,6 +187,21 @@ def verify_round(router,cache,block):
     stats["replay_seconds"]+=time.perf_counter()-t
     return cache,good,nxt,h,stats
 
+def continuation_mismatch(single, cache, token, truth, width, steps=2):
+    """Check the next tokens after a verified block consumes truth[:width].
+
+    The next input is truth[width], so its prediction is truth[width+1].
+    """
+    if len(truth)<=width+steps or token!=truth[width]:
+        raise ValueError("invalid continuation reference")
+    for j in range(steps):
+        cache,p,_=single(token,cache)
+        token=p[-1]
+        expected=truth[width+j+1]
+        if token!=expected:
+            return dict(offset=width+j,expected=expected,actual=token,stage="continuation")
+    return None
+
 def profile(model,tok,device,snapshot,args,encode,emit=None):
     """Numerical BF16 block vs cached sequential probes at EVERY width 2..H+1.
     Calibration rows include full logits error, margins, first differing ID,
@@ -249,11 +264,9 @@ def profile(model,tok,device,snapshot,args,encode,emit=None):
                                 exact=exact and ok and math.isfinite(err) and math.isfinite(g)
                                 trial=state.past_key_values
                                 if ok:
-                                    p=pred[-1]
-                                    for j in range(2):
-                                        trial,q,_=router.single(p,trial);p=q[-1]
-                                        if p!=truth[w+j+2] and first is None:first=dict(offset=w+j,expected=truth[w+j+2],actual=p,stage="continuation")
-                                        exact=exact and p==truth[w+j+2]
+                                    mismatch=continuation_mismatch(router.single,trial,pred[-1],truth,w)
+                                    if mismatch is not None and first is None:first=mismatch
+                                    exact=exact and mismatch is None
                                 del state,result,trial
                             # Reject a wrong future token at a changing offset,
                             # checking only logits before that input becomes visible.

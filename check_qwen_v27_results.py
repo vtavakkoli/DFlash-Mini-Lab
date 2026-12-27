@@ -60,6 +60,8 @@ def main():
         for file in sorted(f.glob("*.profile.json")):
             d=json.loads(file.read_text())
             print(file.name,"profile complete=",d.get("complete"),"admitted widths=",list(d.get("selected",{})))
+            if d.get("complete") and not d.get("selected"):
+                print("WARNING: no admitted batched width; sequential fallback cannot establish speculative acceleration.")
         for file in sorted(f.glob("*.json")):
             if file.name.endswith((".metrics.json",".profile.json")) or file.name in ("status.json","manifest.json"):continue
             d=json.loads(file.read_text())
