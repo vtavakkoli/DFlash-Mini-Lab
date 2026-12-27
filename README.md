@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V27 Final](#v27--long-horizon-prefix-survival-speculative-decoding) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -21,10 +21,132 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 | Track | Target model | Scope |
 |---|---|---|
 | **Canonical All-14** | [LFM2.5-350M-Base](https://huggingface.co/LiquidAI/LFM2.5-350M-Base) | 14 speculative mechanisms, CPU and GPU |
-| **Experimental V15–V26** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
+| **Experimental V15–V27** | [Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B), 2B, 4B | Confidence-gated retrieval, variational, CeNN and spectral drafters, transactional hybrid-cache verification |
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V27 — Long-Horizon Prefix-Survival Speculative Decoding
+
+**Final planned research track; GPU performance validation pending.** V26
+corrected BF16 measurements on NVIDIA A30 (3 prompts × 2 repeats × 64
+tokens) gave exact perfect-future oracle speedups of 10.668× for Qwen 2B
+and 10.286× for Qwen 4B at width 32. The 0.8B model did not pass the
+fully exact perfect-oracle gate, and the learned 0.8B retest was only
+1.022× against its optimized greedy control. These are not deployed
+predictor speedups. At width 32, controlled contiguous prefix acceptance
+of 26.2% produced 2.438× (2B) and 2.532× (4B), with roughly four accepted
+draft tokens per round. Ordinary token agreement is not equivalent to
+contiguous prefix acceptance.
+
+| Priority | V27 implementation |
+|---|---|
+| V27.0 | BF16 reference argmax, full-logit error, top-two margin, cache continuation and corrupted-suffix probes; empirical margin guard and exact sequential control |
+| V27.1 | Profile every target width 2–33 for horizon 32, select original/Triton per width, minimize replay partition cost via dynamic programming, audit replay internal and boundary IDs |
+| V27.2 | 16/32-token draft horizons; a known anchor adds one target token, so 32 draft positions require width 33 (original backend only beyond Triton width 32) |
+| V27.3 | Short-to-long curriculum (4→8→16→32), expected consecutive prefix objective, on-policy at-risk CE, teacher-logit and hidden-state distillation, separate gate and proposal hazard calibration |
+| V27.4 | Qwen 2B pilot, 65,536 teacher tokens; one 32-horizon checkpoint evaluated with caps 16 and 32 |
+| V27.5 | Width-specific hardware cost, empirical guard fallback cost, replay partition and proposal p90 latency, expected-saved-time selection, confidence-adaptive bypass |
+| V27.6 | 262,144 teacher tokens per seed and model, gated by matched pilot evidence |
+| V27.7 | FastEval-50, 16 disjoint pilot prompts, 50 new topic-balanced confirmation prompts × 2 repeats, three training seeds, original/HF greedy, prompt lookup and strict sequential verification |
+
+The token bank stores hidden states and teacher top-k distributions once per
+generated token, constructing overlapping windows in minibatches. It uses
+the existing expanded V26 corpus (authored prompts and target-generated
+continuations, optional authorized local JSONL), with literal V27
+pilot/confirmation/calibration prompt filtering. Semantic overlap is not
+guaranteed absent. Teacher collection stays in RAM; final checkpoints are
+atomic, but interrupted teacher collection is not automatically resumable.
+The native single-token kernel and last-logit-only projection are not used.
+
+**Correctness discipline:** BF16 floating-point block execution need not
+match sequential inference. Width calibration and observed margin thresholds
+are empirical, not a mathematical error bound. Guard failures discard the
+isolated trial and verify sequentially. Every replay partition must preserve
+the proposed prefix and replay boundary; runtime backend failures are
+recorded and disqualify performance claims. The strict mode uses the original
+token-by-token path and is not a speculative acceleration claim. All actual
+outputs are independently compared to original greedy IDs. Incomplete,
+mismatching or oracle-only results cannot support a real speedup claim.
+No replay-free checkpoint mode is claimed. HF assisted lookup/MTP may be
+unsupported for the installed hybrid model; unsupported methods are reported
+rather than replaced. Exact HF greedy is mandatory for admission/confirmation.
+
+### GPU smoke test (reuse already cached models where available)
+
+```bash
+git pull origin main
+mkdir -p logs
+RUN=logs/v27-smoke-$(date +%Y%m%d-%H%M%S)
+nohup env HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  .venv-qcenn/bin/python -u run_qwen_v27_all.py \
+  --stage smoke --models 0.8b --gpus auto --dtype bfloat16 \
+  --min-headroom-gib 2 --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v27_results.py '$RUN'"
+```
+
+Smoke uses 4,096 teacher tokens and two evaluation prompts. It is not a
+quality or speed confirmation. If the checkpoint exists but evaluation
+fails, use `run_qwen_v27.py --experiment eval --checkpoint PATH` with
+matching model, horizon, seed and dtype to retest without training.
+
+### Qwen 2B pilot
+
+```bash
+PILOT=logs/v27-pilot-$(date +%Y%m%d-%H%M%S)
+nohup env HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  .venv-qcenn/bin/python -u run_qwen_v27_all.py \
+  --stage pilot --models 2b --gpus auto --dtype bfloat16 \
+  --horizon 32 --caps 16 32 --teacher-tokens 65536 \
+  --train-steps 2500 --finetune-steps 1000 --calibration-steps 400 \
+  --min-headroom-gib 2 --output-dir "$PILOT" > "$PILOT-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v27_results.py '$PILOT'"
+```
+
+Oracle and training run concurrently, followed by pilot generation and
+FastEval-50 on the shared checkpoint. The launcher uses idle visible GPUs,
+per-GPU locks, and quota checks, not other users' active GPUs. Remove
+`HF_HUB_OFFLINE=1` only if a model needs downloading and quota allows it.
+For target-only diagnostics use `--stage diagnostic --models 0.8b 2b 4b`.
+For a 4B pilot, use `--models 4b`. Use `--dry-run` to see tasks without GPUs.
+Timing for all intermediate widths is deliberately more expensive than V26's
+sparse width grid. The guard pass rate and replay costs are calibration
+estimates; real replay/guard wall time and width usage are separately logged.
+
+### Full independent confirmation (only after the pilot passes)
+
+Choose one cap using the pilot, not the untouched confirmation suite. This
+example uses cap 32; select 16 instead if that cap passed and is preferred.
+
+```bash
+RUN=logs/v27-full-$(date +%Y%m%d-%H%M%S)
+nohup env HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  .venv-qcenn/bin/python -u run_qwen_v27_all.py \
+  --stage full --pilot-run "$PILOT" --models 2b --gpus auto \
+  --dtype bfloat16 --horizon 32 --caps 32 --seeds 2701 2702 2703 \
+  --teacher-tokens 262144 --train-steps 3000 --finetune-steps 1500 \
+  --calibration-steps 500 --confirmation-repeats 2 \
+  --min-headroom-gib 2 --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v27_results.py '$RUN'"
+```
+
+The gate requires a complete exact 16-prompt pilot and 50-example accuracy
+test, real guarded draft acceptances, no backend failures, a nonnegative
+accuracy comparison, and acceleration versus original and HF greedy using
+the same execution policy. The explicit `--override-pilot-gate` option is
+for negative-control studies, not evidence that the gate passed. Full
+confirmation uses unique checkpoints, matched corpus/training budgets and
+execution policy, exact IDs, zero regressions, and paired topic-cluster
+95% intervals above 1× against both greedy controls for each seed. The 2×
+claim requires both lower bounds ≥2 for every seed. Pin immutable model
+revisions with `--revision 2b=SHA` (actual 40-digit commit) for both stages;
+unpinned runs are identified by the checker. A completed training or
+evaluation job is not the same thing as successful acceleration.
+
+**Validation status:** pure routing, replay, curriculum, DAG and evidence
+gates are locally tested; target GPU numerical behavior and long-horizon
+training must still be validated on the CUDA node. No achieved V27 speedup
+or publication claim is made before that evidence exists.
 
 ## V26 Scaling — Performance Ceiling and Independent Confirmation
 
