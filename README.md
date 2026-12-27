@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V27 Final](#v27--long-horizon-prefix-survival-speculative-decoding) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V27.1](#v271--v26-transactional-verification-with-long-horizon-prefix-survival) · [V27 Final](#v27--long-horizon-prefix-survival-speculative-decoding) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -25,6 +25,86 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V27.1 — V26 transactional verification with long-horizon prefix survival
+
+V27.1 is an **experimental recovery and ablation track**, not a new speed claim.
+It restores V26's local committed-history retrieval, calibrated corpus n-gram
+retrieval, hardware-cost controller, full-block transaction and reduced-replay
+recurrent-state checkpoint path while loading the actual V27 long-horizon
+predictor. Local retrieval has an independent 128-token block cap: the neural
+horizon remains 16 or 32. Existing V26 and V27 runners keep their default
+behavior.
+
+- **Verification:** each width/backend must pass independent sequential
+  token-ID, controlled rejection, boundary and continuation tests over all
+  calibration contexts and prompts. All rejection positions are tested
+  through width 9; longer widths use five sampled positions. Per-position
+  maximum logit error, top-two gaps, ties, RMSE and argmax disagreements are
+  archived. There is no global margin veto, no assertion that calibration
+  proves exactness for every future input. Fully accepted screened blocks
+  commit their own trial cache directly. Rejected full-block trials are
+  discarded and their prefix is replayed with authoritative T=1 decisions.
+  The original V26 prefix checkpoint, when supported and exhaustively screened
+  at short widths, restores the exact tested prefix cache without target
+  replay; unsupported or failed routes fall back to sequential execution.
+- **Ablations:** local/corpus retrieval only, prefix-survival predictor only,
+  hybrid, and hybrid with checkpointing disabled on pilot/legacy. No held-out
+  reference token enters real proposals; reference continuations are used
+  exclusively to audit outputs or construct clearly labelled oracle probes.
+- **Matched precision:** BF16 and FP32 run identical frozen evaluation prompts
+  and generation lengths, each with its own sequential reference and
+  hardware profile. A BF16-trained predictor reused with FP32 requires
+  explicit opt-in and is reported as a dtype transfer, not FP32 training.
+- **Evidence:** full raw generated token IDs, target calls, source-level
+  accepted tokens, screened commits, replay, checkpoint commits and costs,
+  paired prompt-cluster intervals against both ordinary and HF greedy,
+  FastEval-50 accuracy/regressions. Only complete independent generation
+  confirmation (50 prompts, two or more repeats), matched FastEval-50,
+  reduced target calls, nonzero screened commits, no backend/numerical
+  failures, and both paired interval lower bounds above 1 are eligible for
+  the single-checkpoint speed screen. For 2x, both lower bounds must be at
+  least 2. Oracle and legacy speeds are diagnostic, not independent speed
+  claims. Multi-seed and pinned-revision reproduction remain necessary
+  before publication.
+
+### LRZ: reuse the existing V27 pilot checkpoint, no retraining
+
+```bash
+git pull --ff-only origin main
+PILOT=logs/v27-pilot-20261227-221149
+CHECKPOINT="$PILOT/2b-seed2701-latent.pt"
+RUN=logs/v271-smoke-$(date +%Y%m%d-%H%M%S)
+mkdir -p logs
+nohup env HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  .venv-qcenn/bin/python -u run_qwen_v271_all.py \
+  --stage smoke --gpus auto --dtypes bfloat16 float32 \
+  --checkpoint "$CHECKPOINT" --allow-dtype-transfer \
+  --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+```
+
+If smoke passes, use `--stage screen` with a fresh RUN directory. The default
+legacy screen uses 512 generated tokens; add `--legacy-tokens 2048` for the
+long legacy workload. Use `--stage diagnostic` without a checkpoint for the
+oracle-only verifier ceiling. After inspecting the screen, use
+`--stage confirm` in another fresh directory with the same model/checkpoint
+settings. There is no expensive training step in these stages.
+For a true same-precision training comparison supply `--fp32-checkpoint`
+with a compatible separately trained V27 checkpoint instead of the transfer.
+The two precision workers occupy at most two idle allocated GPUs, never stop
+other processes, and can queue on a single available GPU.
+
+```bash
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v271_results.py '$RUN'"
+tail -f "$RUN-launch.log" "$RUN"/bfloat16.log "$RUN"/float32.log
+```
+
+Smoke is a software correctness check, not a quality or speed result. A
+width can fail on BF16 and pass on FP32; unadmitted widths are never used for
+a screened block commit. The profile is deliberately conservative and can
+take substantial time; use the progress logs. Where no route is screened,
+do not train another predictor on that assumption: inspect the per-width
+oracle and numerical diagnostics first.
 
 ## V27 — Long-Horizon Prefix-Survival Speculative Decoding
 

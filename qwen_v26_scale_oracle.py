@@ -57,7 +57,7 @@ def delay_projection(seconds,rounds,delays_ms):
 
 
 def benchmark(forward,prompt,n,eos,snapshot,truth=None,width=8,fraction=1.,mode="full",
-              checkpointer=None,lookup_ngram=4,sync=lambda:None,delay_ms=0.,allowed_widths=None):
+              checkpointer=None,lookup_ngram=4,sync=lambda:None,delay_ms=0.,allowed_widths=None,round_verifier=None):
     if width<2 or not (0<=fraction<=1) or delay_ms<0:
         raise ValueError("invalid width/fraction/delay")
     if mode not in ("full","checkpoint"):raise ValueError("invalid verification mode")
@@ -105,13 +105,17 @@ def benchmark(forward,prompt,n,eos,snapshot,truth=None,width=8,fraction=1.,mode=
                 while time.perf_counter()<deadline:pass
                 phase["injected_delay"]+=time.perf_counter()-t
             block=[nxt]+tokens
-            if mode=="checkpoint":
+            if round_verifier is not None:
+                cache,good,nxt,_,m=round_verifier(cache,block,forward,mode,time.perf_counter,lambda:None)
+            elif mode=="checkpoint":
                 cache,good,nxt,_,m=checkpointer.round(cache,block)
             else:
                 cache,good,nxt,_,m=verify_round(cache,block,forward,snapshot,"full")
             committed=block[:good]
             counts["target_calls"]+=m["calls"];counts["rounds"]+=1
             counts["proposed"]+=len(tokens);counts["accepted"]+=good-1
+            for key in ("backend_failures","numerical_mismatches","screened_commits"):
+                counts[key]+=m.get(key,0)
             counts["replays"]+=m["replays"];counts["replay_tokens"]+=m["replay_tokens"]
             counts["checkpoint_commits"]+=m.get("checkpoint_commits",0)
             counts["replay_tokens_avoided"]+=m.get("replay_tokens_avoided",0)
@@ -127,7 +131,7 @@ def benchmark(forward,prompt,n,eos,snapshot,truth=None,width=8,fraction=1.,mode=
     result=dict(seconds=seconds,tokens=len(out),phase_seconds=dict(phase),
         exact_control=exact,error=reason,diagnostic_only=truth is not None,mode=mode,width=width,
         controlled_fraction=fraction if truth is not None else None,delay_ms=delay_ms)
-    for k in ("target_calls","rounds","proposed","accepted","replays","replay_tokens","checkpoint_commits","replay_tokens_avoided"):
+    for k in ("target_calls","rounds","proposed","accepted","replays","replay_tokens","checkpoint_commits","replay_tokens_avoided","backend_failures","numerical_mismatches","screened_commits"):
         result[k]=counts[k]
     return out,result
 

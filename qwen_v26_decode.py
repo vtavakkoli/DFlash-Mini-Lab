@@ -30,7 +30,7 @@ def choose_horizon(runtime,table,cap,prior,context,greedy,gate_cost,min_gain,
 
 
 def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshotter,checkpointer=None,
-           greedy_only=False,bypass=True,adaptive=True,force_eager=False):
+           greedy_only=False,bypass=True,adaptive=True,force_eager=False,round_verifier=None):
     import torch
     sync=lambda:torch.cuda.synchronize(ids.device)
     phase_sync=sync if a.sync_phases else (lambda:None)
@@ -135,7 +135,9 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
                 committed=[nxt];nxt=pred[-1];greedy_steps+=1
             else:
                 tokens=best["tokens"];block=[nxt]+tokens;mode=best["mode"];sm=stats[family]
-                if mode=="checkpoint":
+                if round_verifier is not None:
+                    cache,good,nxt,hidden,m=round_verifier(cache,block,forward,mode,clock,phase_sync)
+                elif mode=="checkpoint":
                     t=clock();attempted=checkpointer.target_calls if checkpointer else 0
                     try:
                         if checkpointer is None or len(block) not in checkpointer.widths:raise RuntimeError("unapproved checkpoint width")
@@ -164,6 +166,9 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
                 for k in ("replays","replay_tokens","boundary_rejections","committed_chunks","snapshot_seconds",
                     "verify_seconds","replay_seconds","checkpoint_commits","replay_tokens_avoided","checkpoint_bytes","checkpoint_seconds"):
                     sm[k]+=m.get(k,0)
+                if round_verifier is not None:
+                    for k in ("backend_failures","numerical_mismatches","screened_commits"):
+                        sm[k]=sm.get(k,0)+m.get(k,0)
                 mode_counts[mode]+=1
                 if forced:probes_left[key]-=1;sm["forced_probes"]+=1
                 if family=="direct":
