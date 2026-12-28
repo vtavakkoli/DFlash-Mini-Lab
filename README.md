@@ -10,7 +10,7 @@
 [![CUDA](https://img.shields.io/badge/CUDA-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-zone)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 
-[Quick start](#zero-install-local-runners) · [V27.1](#v271--v26-transactional-verification-with-long-horizon-prefix-survival) · [V27 Final](#v27--long-horizon-prefix-survival-speculative-decoding) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
+[Quick start](#zero-install-local-runners) · [V27.1 research validation](#v271-research-validation-extension-v272-runner) · [V27.1](#v271--v26-transactional-verification-with-long-horizon-prefix-survival) · [V27 Final](#v27--long-horizon-prefix-survival-speculative-decoding) · [V26 Scaling](#v26-scaling--performance-ceiling-and-independent-confirmation) · [V26](#v26--prefix-survival-speculative-decoding) · [V25](#v25--causal-spectral-multi-token-prediction) · [V24](#v24--verifier-aware-direct-spectral-speculation) · [V23.4](#v234--block-adaptive-sparse-spectral-computation) · [V23.1–V23.3](#v231v233--adaptive-spectral-codec-experiments) · [Qwen V23](#qwen-v23--jpeg-inspired-spectral-weight-compression) · [Qwen V22](#qwen-v22--cellular-neural-network-block-denoising) · [Qwen V21](#qwen-v21--variational-latent-block-denoising) · [Qwen V20](#qwen-v20--reliability-and-budget-gated-speculation) · [Qwen V19](#qwen-v19--reliability-gated-speculation) · [Qwen V15](#qwen-v15--experimental-gpu-track) · [Methods](#the-14-speculative-methods) · [Reproducibility](#benchmark-discipline) · [References](#references)
 
 </div>
 
@@ -25,6 +25,67 @@ DFlash Mini Lab is an independent research laboratory for speculative decoding, 
 
 > [!IMPORTANT]
 > This is an independent research project, not an official DFlash release. The canonical LFM dashboard and experimental Qwen results are separate benchmarks.
+
+## V27.1 Research Validation Extension (V272 runner)
+
+Retains V27.1's transactional V26 verifier and local retrieval rather than
+replacing the architecture. **Implementation is not a GPU benchmark result.**
+The earlier repetition-heavy legacy speedups are not general-purpose evidence.
+
+| Experiment | Implementation |
+|---|---|
+| Independent EOS generation | 50 fixed prompts in ten task families, two repeats by default, normal EOS, exact sequential and HF greedy ID audit |
+| Realistic long-form | 20 fixed prompts, up to 1024 generated tokens, reference-derived 8-gram repetition strata and EOS/length-limit reporting |
+| Width 16/32 checkpoints | Existing recurrent-state kernel extended in preflight to 32, exhaustive accepted-prefix outcomes, hidden/continuation/cache checks, 1024 MiB default record budget and GPU-memory guard |
+| Model scaling | Independent Qwen3.5 0.8B/2B/4B training/evaluation jobs on available allocated GPUs |
+| Comparison | Fixed-width prompt lookup at 8 and 32, small Qwen 0.8B assistant for larger targets, raw and HF greedy, actual HF prompt-lookup/assistant attempts; stateful-model incompatibilities reported explicitly |
+| Learned drafter | Same GRU prefix-survival model, frozen teacher vocabulary head, up to 32768 candidates, EOS-stopped diverse teacher bank, non-repetitive train/calibration windows, early-prefix margin loss, short/full horizon mixture |
+| Ablations | Same controller for local-only, neural-only, hybrid, hybrid without checkpoints, and optional previous V27 checkpoint |
+| Scientific confirmation | Frozen prompt hashes, raw IDs, paired cluster bootstrap, independent low-repetition/long-form and FastEval-50 gates, distinct-seed/snapshot audit |
+
+The teacher bank uses versioned authored prompts and target-generated
+continuations, not a claimed human-written benchmark. Supply an authorized
+local document-grouped JSONL with `--natural-jsonl` for additional diversity.
+The improved drafter is a hypothesis; its acceptance and end-to-end benefit
+must be measured. Native HF assisted generation may be unsupported on Qwen's
+stateful cache. In-repository lookup and assistant controls use the same
+verified backend and do not represent external vLLM/EAGLE/DFlash results.
+Width admission is empirical, not a universal proof of token equivalence.
+
+### Run smoke, then scale
+
+```bash
+git pull --ff-only origin main
+mkdir -p logs
+OLD=logs/v27-pilot-20261227-221149/2b-seed2701-latent.pt
+RUN=logs/v272-smoke-$(date +%Y%m%d-%H%M%S)
+nohup env HF_HUB_OFFLINE=1 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 \
+  .venv-qcenn/bin/python -u run_qwen_v272_all.py \
+  --stage smoke --models 2b --gpus auto --dtype float32 \
+  --reference-checkpoint "$OLD" --allow-reference-dtype-transfer \
+  --output-dir "$RUN" > "$RUN-launch.log" 2>&1 &
+watch -n 15 ".venv-qcenn/bin/python check_qwen_v272_results.py '$RUN'"
+```
+
+Use `--stage pilot --models 0.8b 2b 4b` for 65,536 teacher tokens per
+model and a short generation screen; pilot results are not confirmation.
+Use `--stage full --models 0.8b 2b 4b --seeds 2701 2702 2703` for
+262,144 teacher tokens per seed and the complete confirmation. Only run this
+expensive stage after reviewing the pilot and quota. To evaluate the old 2B
+checkpoint without retraining, use `--stage existing --models 2b` with
+the old reference checkpoint and explicit dtype transfer if needed.
+Use `--reuse 2b:2701=PATH` to skip an already compatible training job.
+Offline mode requires all requested models in the local Hugging Face cache.
+Request immutable model revisions with `--revision 2b=SHA` (40 hex
+characters); old checkpoint comparisons still require matching provenance.
+
+The checker independently reconstructs frozen suite coverage, EOS, exact
+IDs and paired timing intervals; it does not infer a 2× claim from an
+oracle, smoke, unsupported native baseline or repetitive text. For an
+independent multi-seed claim, pass **all** run directories to the checker.
+No external engine comparison or multi-hardware result is implied.
+Large profiling/training/evaluation runs can take hours. The launcher
+schedules only idle visible GPUs and keeps per-job progress logs.
 
 ## V27.1 — V26 transactional verification with long-horizon prefix survival
 

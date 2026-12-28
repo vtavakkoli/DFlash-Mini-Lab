@@ -202,7 +202,13 @@ def profile_checkpoints(model,tok,device,snapshotter,a,checkpointer,forward):
                     seq,p,h=ordinary([truth[-1]],seq,False);truth.append(p[-1]);hidden_truth.append(h)
                 for width in widths:
                     # Geometry and recording contract checked before timing.
-                    try:checkpointer.geometry(base,width)
+                    try:
+                        _,bytes_needed=checkpointer.geometry(base,width)
+                        if getattr(a,"checkpoint_memory_guard",False):
+                            free,_=torch.cuda.mem_get_info(device)
+                            # Recurrent records plus output/cache temporaries.
+                            if free<2*bytes_needed+512*1024**2:
+                                raise ValueError(f"checkpoint memory guard: need at least {2*bytes_needed+512*1024**2} free bytes, have {free}")
                     except (ValueError,AttributeError,TypeError) as exc:
                         rows.append(dict(context=context,width=width,mode="checkpoint",accepted=0,exact=False,
                             reason=str(exc),median_seconds=None,p90_seconds=None,samples=0));continue
@@ -218,15 +224,20 @@ def profile_checkpoints(model,tok,device,snapshotter,a,checkpointer,forward):
                                 trial,good,nxt,hidden,metrics=checkpointer.round(base,block)
                                 sync();samples.append(time.perf_counter()-t);phase.append(metrics)
                                 ok=good==accepted+1 and nxt==truth[good] and block[:good]==truth[:good]
+                                if not ok:reason="accepted prefix or next-token mismatch"
                                 atol=.04 if a.dtype=="bfloat16" else .002
-                                ok=ok and bool(torch.allclose(hidden,hidden_truth[good-1],atol=atol,rtol=atol))
+                                hidden_ok=bool(torch.allclose(hidden,hidden_truth[good-1],atol=atol,rtol=atol))
+                                if not hidden_ok:reason=reason or "accepted-prefix hidden mismatch"
+                                ok=ok and hidden_ok
                                 for j in range(3):
                                     trial,p,_=ordinary([nxt],trial,False);nxt=p[-1]
+                                    if nxt!=truth[good+j+1]:reason=reason or "cache continuation mismatch"
                                     ok=ok and nxt==truth[good+j+1]
                                 # Verify the original cache still predicts its
                                 # original next step after every disposable trial.
                                 untouched,_=snapshotter.clone(base)
                                 _,p,_=ordinary([truth[0]],untouched,False)
+                                if p[-1]!=truth[1]:reason=reason or "committed cache mutation"
                                 exact=exact and ok and p[-1]==truth[1]
                         except Exception as exc:
                             if "out of memory" in str(exc).lower():raise

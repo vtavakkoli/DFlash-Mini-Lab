@@ -38,11 +38,12 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
     ledger={k:0. for k in PHASES}
     def charge(key,start):
         value=clock()-start;ledger[key]+=value;return value
-    forward=TargetForward(model,ids.device,hidden=not greedy_only,last_logits=a.last_logits)
+    forward=TargetForward(model,ids.device,hidden=not greedy_only and (runtime is not None or not getattr(a,"local_no_hidden",False)),last_logits=a.last_logits)
     config=Config(width=a.width);token_map={t:i for i,t in enumerate(vocab)}
     confidence=RetrievalConfidence(prior,a.width);history=ids[0].tolist()
     index=EvidenceIndex(history) if not greedy_only and a.source!="latent" else None
-    output=[];calls=0;greedy_steps=0;next_query=2;next_retrieval=2
+    output=[];calls=0;greedy_steps=0;next_query=getattr(a,"neural_warmup",2);next_retrieval=2
+    neural_interval=getattr(a,"neural_query_interval",a.query_interval)
     probes_left={"direct":a.explore_neural,"local_strong":a.explore_retrieval}
     stats={key:dict(accepted=0,proposed=0,blocks=0,replays=0,replay_tokens=0,
         boundary_rejections=0,committed_chunks=0,full_blocks=0,snapshot_seconds=0.,
@@ -60,10 +61,10 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
         cache,pred,hidden=forward(history,None,False);calls+=1
         charge("prefill",t);nxt=pred[-1]
         while len(output)<limit:
-            if nxt in eos:output.append(nxt);break
+            if nxt in eos or (getattr(a,"skip_final_forward",False) and len(output)+1==limit):output.append(nxt);break
             cap=min(a.width-1,limit-len(output)-1);position=len(output)
             best=None;key=None;family=None;forced=False;round_start=time.perf_counter()
-            if not greedy_only and cap>0 and position>=2:
+            if not greedy_only and cap>0 and position>=min(2,getattr(a,"neural_warmup",2)):
                 if index is not None and position>=next_retrieval:
                     t=clock();cand=index.evidence(nxt,cap,config.min_match,1);local_time=charge("retrieval",t)
                     stats["local"]["queries"]+=1;stats["local"]["draft_seconds"]+=local_time
@@ -88,7 +89,7 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
                 if best is None and runtime is not None:
                     if position<next_query:cooldown_skips+=1
                     else:
-                        sm=stats["direct"];next_query=position+a.query_interval
+                        sm=stats["direct"];next_query=position+neural_interval
                         cap_neural=min(cap,net.horizon)
                         # Cheap context gate before any sequential proposal.
                         # Calibrated probability is shrunk by observed misses.
@@ -104,6 +105,7 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
                         charge("routing",t)
                         if k is None:
                             gate_skips+=1;sm["gate_skips"]+=1
+                            next_query=max(next_query,position+getattr(a,"neural_gate_cooldown",0))
                         else:
                             t=clock();guess,prob=runtime.propose(hidden,anchor,k,force_eager)
                             qcost=charge("proposal",t);sm["queries"]+=1;sm["draft_seconds"]+=qcost
@@ -175,7 +177,7 @@ def decode(model,ids,limit,eos,drafter,net,runtime,vocab,prior,a,table,snapshott
                     expected=max(.1,sum(best["survival"]))
                     online_scale=min(1.,.8*online_scale+.2*min(1.,(good-1)/expected))
                     reject_streak=reject_streak+1 if good==1 else 0
-                    if saved<0 and bypass:next_query=position+max(a.query_interval,min(128,8*2**min(4,reject_streak)))
+                    if saved<0 and bypass:next_query=position+max(neural_interval,min(128,8*2**min(4,reject_streak)))
                 else:
                     confidence.observe(key,len(tokens),good-1)
                     if saved<0:next_retrieval=position+a.query_interval
