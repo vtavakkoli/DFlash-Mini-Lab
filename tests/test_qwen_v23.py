@@ -5,12 +5,12 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 
-from qwen_v23_spectral import (dct_rows,layout,SpectralConfig,make_spectral_linear,
+from experiments.qwen.qwen_v23_spectral import (dct_rows,layout,SpectralConfig,make_spectral_linear,
                                replace_linear,spectralize,refresh_spectral,freeze_spectral)
-from run_qwen_v23 import Experiment
-from run_qwen_v23_all import make_tasks
-from run_qwen_v21 import summarize
-from run_qwen_v20 import Config
+from experiments.qwen.run_qwen_v23 import Experiment
+from experiments.qwen.run_qwen_v23_all import make_tasks
+from experiments.qwen.run_qwen_v21 import summarize
+from experiments.qwen.run_qwen_v20 import Config
 import test_qwen_v21 as previous
 
 
@@ -113,7 +113,7 @@ class SpectralTorch(unittest.TestCase):
 
     def test_end_to_end_drafter_training_and_freeze(self):
         import torch
-        from qwen_v21_latent import make_model
+        from experiments.qwen.qwen_v21_latent import make_model
         torch.manual_seed(23)
         net=spectralize(make_model(24,16,4,dim=16,zdim=4,layers=1),SpectralConfig())
         h=torch.randn(3,24); a=torch.randint(16,(3,)); y=torch.randint(17,(3,4))

@@ -3,12 +3,12 @@ import importlib.util
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from qwen_v234_sparse import topk_indices,index_storage_bytes,make_sparse_linear,spectralize_sparse
-from qwen_v23_spectral import SpectralConfig
-from run_qwen_v234 import Experiment
-from run_qwen_v234_all import make_tasks
-from run_qwen_v21 import summarize
-from run_qwen_v20 import Config
+from experiments.qwen.qwen_v234_sparse import topk_indices,index_storage_bytes,make_sparse_linear,spectralize_sparse
+from experiments.qwen.qwen_v23_spectral import SpectralConfig
+from experiments.qwen.run_qwen_v234 import Experiment
+from experiments.qwen.run_qwen_v234_all import make_tasks
+from experiments.qwen.run_qwen_v21 import summarize
+from experiments.qwen.run_qwen_v20 import Config
 import test_qwen_v21 as previous
 
 
@@ -101,7 +101,7 @@ class SparseTorch(unittest.TestCase):
 
     def test_unrestricted_topk_energy(self):
         import torch
-        from qwen_v23_spectral import dct_rows
+        from experiments.qwen.qwen_v23_spectral import dct_rows
         layer=make_sparse_linear(8,8,8,2,2,bias=False,backend="coo")
         c=torch.tensor(dct_rows(8,8))
         f=torch.zeros(8,8)
@@ -115,7 +115,7 @@ class SparseTorch(unittest.TestCase):
 
     def test_drafter_training_and_checkpoint(self):
         import torch
-        from qwen_v21_latent import make_model
+        from experiments.qwen.qwen_v21_latent import make_model
         net=spectralize_sparse(make_model(24,16,4,dim=16,zdim=4,layers=1,prefix_decay=.7),
                                 SpectralConfig(),backend="coo")
         h=torch.randn(3,24); a=torch.randint(16,(3,)); y=torch.randint(17,(3,4))

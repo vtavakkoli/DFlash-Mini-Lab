@@ -2,10 +2,10 @@
 import importlib.util
 import unittest
 
-from qwen_v21_latent import (LatentProducer, Proposal, aligned_windows, best_prefix,
+from experiments.qwen.qwen_v21_latent import (LatentProducer, Proposal, aligned_windows, best_prefix,
                              make_model, prefix_length, prompt_splits, shortlist)
-from run_qwen_v20 import Config, RoundGate, decode_tokens
-from run_qwen_v21 import summarize
+from experiments.qwen.run_qwen_v20 import Config, RoundGate, decode_tokens
+from experiments.qwen.run_qwen_v21 import summarize
 from test_qwen_v19 import Clock, Model, EmptyDrafter
 import copy
 

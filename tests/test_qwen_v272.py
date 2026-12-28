@@ -2,11 +2,11 @@ import copy
 import random
 import unittest
 from pathlib import Path
-from qwen_v272_cases import cases,case_digest,repetition,quality_starts
-from qwen_v272_baselines import Assistant,compare,tokenizer_compatible
-from qwen_v272_train import training_horizon
-from run_qwen_v272_all import parser,check_args,tasks
-from check_qwen_v272_results import exact_rows,multi_seed
+from experiments.qwen.qwen_v272_cases import cases,case_digest,repetition,quality_starts
+from experiments.qwen.qwen_v272_baselines import Assistant,compare,tokenizer_compatible
+from experiments.qwen.qwen_v272_train import training_horizon
+from experiments.qwen.run_qwen_v272_all import parser,check_args,tasks
+from experiments.qwen.check_qwen_v272_results import exact_rows,multi_seed
 
 class FrozenCases(unittest.TestCase):
     def test_sizes_and_disjoint(self):

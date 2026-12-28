@@ -20,3 +20,18 @@ cpu-artifacts/
 cpu-reports/
 gpu-artifacts/
 gpu-reports/
+
+# Local experiment environments, weights and run logs
+.venv*/
+logs/
+checkpoints/
+*.pt
+*.pth
+*.safetensors
+hf-cache/
+qwen-artifacts/
+qwen-reports/
+lfm-artifacts/
+lfm-reports/
+audit-reproduced/
+_site/

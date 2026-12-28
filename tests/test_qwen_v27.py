@@ -3,11 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from qwen_v27_verify import replay_plan,select_widths,verify_round,Router,choose,continuation_mismatch
-from qwen_v27_train import window_indices,curriculum,evaluation_cases
-from run_qwen_v27 import parser,check_args,summarize
-from run_qwen_v27_all import parser as launch_parser,check_args as launch_check,make_tasks,pilot_admission,MODELS
-from check_qwen_v27_results import multi_seed
+from experiments.qwen.qwen_v27_verify import replay_plan,select_widths,verify_round,Router,choose,continuation_mismatch
+from experiments.qwen.qwen_v27_train import window_indices,curriculum,evaluation_cases
+from experiments.qwen.run_qwen_v27 import parser,check_args,summarize
+from experiments.qwen.run_qwen_v27_all import parser as launch_parser,check_args as launch_check,make_tasks,pilot_admission,MODELS
+from experiments.qwen.check_qwen_v27_results import multi_seed
 
 class FakeRouter:
     strict=False
@@ -142,8 +142,8 @@ class ClaimsTests(unittest.TestCase):
 class TorchTests(unittest.TestCase):
     def test_long_loss_and_token_bank(self):
         import torch
-        from qwen_v27_train import Bank,expected_prefix_loss
-        from qwen_v26_causal import make_prefix
+        from experiments.qwen.qwen_v27_train import Bank,expected_prefix_loss
+        from experiments.qwen.qwen_v26_causal import make_prefix
         records=[dict(tokens=torch.arange(40)%8,hidden=torch.randn(40,16).half(),
                       soft_ids=torch.arange(8).expand(40,-1).int(),soft_probs=torch.full((40,8),.125).half())]
         b=Bank(records,32,2);b.bind(list(range(8)),8)

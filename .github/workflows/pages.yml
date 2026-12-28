@@ -1,0 +1,60 @@
+name: Deploy research dashboard
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "evidence/**"
+      - "scripts/build_site.py"
+      - "scripts/check_evidence.py"
+      - "VERSION"
+      - "pyproject.toml"
+      - "CITATION.cff"
+      - ".zenodo.json"
+      - "CHANGELOG.md"
+      - "README.md"
+      - "src/dflash_mini_lab/__init__.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/configure-pages@v5
+      - name: Verify recorded evidence and build site
+        run: |
+          python scripts/check_evidence.py
+          python scripts/build_site.py --output _site
+          test -s _site/index.html
+          test -s _site/data/pilot_summary.csv
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish research dashboard
+        uses: actions/deploy-pages@v4
+        id: deployment

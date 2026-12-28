@@ -3,10 +3,10 @@ import copy
 import importlib.util
 import math
 import unittest
-from qwen_v24_verify import (verify_round,profile,CostTable,modes,prefix_distribution,monotone_survival)
-from qwen_v24_decode import RetrievalConfidence
-from run_qwen_v24 import parser,check_args,summarize,confirmation_cases
-from qwen_v21_latent import prompt_splits
+from experiments.qwen.qwen_v24_verify import (verify_round,profile,CostTable,modes,prefix_distribution,monotone_survival)
+from experiments.qwen.qwen_v24_decode import RetrievalConfidence
+from experiments.qwen.run_qwen_v24 import parser,check_args,summarize,confirmation_cases
+from experiments.qwen.qwen_v21_latent import prompt_splits
 
 
 class FakeHybrid:
@@ -149,7 +149,7 @@ class EvaluationTests(unittest.TestCase):
 class DirectTorchTests(unittest.TestCase):
     def test_coarse_kd(self):
         import torch
-        from qwen_v24_direct import coarse_kd
+        from experiments.qwen.qwen_v24_direct import coarse_kd
         logits=torch.log(torch.tensor([[[.4,.3,.2,.1]]])).requires_grad_()
         ids=torch.tensor([[[0,2,-1]]]);probs=torch.tensor([[[.4,.2,.2]]])
         kd=coarse_kd(logits,ids,probs,1.)
@@ -158,9 +158,9 @@ class DirectTorchTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(logits.grad).all().item())
     def test_direct_and_sparse(self):
         import torch
-        from qwen_v24_direct import make_direct,loss
-        from qwen_v234_sparse import spectralize_sparse
-        from qwen_v23_spectral import SpectralConfig
+        from experiments.qwen.qwen_v24_direct import make_direct,loss
+        from experiments.qwen.qwen_v234_sparse import spectralize_sparse
+        from experiments.qwen.qwen_v23_spectral import SpectralConfig
         dense=make_direct(16,12,4,dim=16)
         sparse=spectralize_sparse(copy.deepcopy(dense),SpectralConfig(),backend="coo")
         h=torch.randn(3,16);a=torch.randint(13,(3,));y=torch.randint(13,(3,4))

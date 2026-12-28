@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from run_qwen_v19 import (GateConfig, RepeatIndex, SourceGate, decode_tokens,
+from experiments.qwen.run_qwen_v19 import (GateConfig, RepeatIndex, SourceGate, decode_tokens,
                           first_mismatch, summarize)
 
 

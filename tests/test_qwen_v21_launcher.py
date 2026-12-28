@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 from argparse import Namespace
 from pathlib import Path
-from run_qwen_v20_v21_all import idle,visible,make_tasks,wait_until_idle,reuse_tasks
+from experiments.qwen.run_qwen_v20_v21_all import idle,visible,make_tasks,wait_until_idle,reuse_tasks
 
 
 class LauncherTests(unittest.TestCase):
@@ -19,13 +19,13 @@ class LauncherTests(unittest.TestCase):
     def test_transient_gpu_cleanup(self):
         gpu=dict(index=6,uuid="GPU-six",memory=100,util=0,active=False)
         stale=dict(gpu,memory=3300,util=80,active=True)
-        with patch("run_qwen_v20_v21_all.inventory",side_effect=[[stale],[gpu]]), \
-                patch("run_qwen_v20_v21_all.time.sleep") as sleep:
+        with patch("experiments.qwen.run_qwen_v20_v21_all.inventory",side_effect=[[stale],[gpu]]), \
+                patch("experiments.qwen.run_qwen_v20_v21_all.time.sleep") as sleep:
             self.assertTrue(wait_until_idle(gpu,512,30))
             sleep.assert_called_once()
-        with patch("run_qwen_v20_v21_all.inventory",return_value=[stale]):
+        with patch("experiments.qwen.run_qwen_v20_v21_all.inventory",return_value=[stale]):
             self.assertFalse(wait_until_idle(gpu,512,0))
-        with patch("run_qwen_v20_v21_all.inventory",return_value=[]):
+        with patch("experiments.qwen.run_qwen_v20_v21_all.inventory",return_value=[]):
             self.assertFalse(wait_until_idle(gpu,512,30))
 
     def test_reuse_trained_checkpoint_plan(self):

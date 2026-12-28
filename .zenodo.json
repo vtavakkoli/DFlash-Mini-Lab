@@ -1,0 +1,12 @@
+{
+  "title": "DFlash Mini Lab: Hardware-Calibrated Prefix-Survival Speculative Decoding",
+  "description": "Research software for exactness-audited speculative decoding of hybrid recurrent/attention language models, with reproducible controlled checkpoint-recovery experiments and EOS-aware pilot benchmarks. Oracle diagnostics are distinct from end-to-end learned decoding performance.",
+  "upload_type": "software",
+  "creators": [
+    {"name": "Tavakkoli, Vahid"}
+  ],
+  "license": "MIT",
+  "version": "27.2.0",
+  "keywords": ["speculative decoding", "hybrid-state language models", "recurrent-state checkpointing", "reproducible benchmarks"],
+  "access_right": "open"
+}

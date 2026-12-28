@@ -3,11 +3,11 @@ import contextlib
 import importlib.util
 import unittest
 from types import SimpleNamespace
-from qwen_v25_corpus import splits,manifest,confirmation_cases,TOPICS,CONFIRM_TOPICS
-from qwen_v25_verify import Dispatch
-from run_qwen_v25 import parser,summarize
-from qwen_v25_kernels import triton
-from run_qwen_v25_all import tasks,add_args
+from experiments.qwen.qwen_v25_corpus import splits,manifest,confirmation_cases,TOPICS,CONFIRM_TOPICS
+from experiments.qwen.qwen_v25_verify import Dispatch
+from experiments.qwen.run_qwen_v25 import parser,summarize
+from experiments.qwen.qwen_v25_kernels import triton
+from experiments.qwen.run_qwen_v25_all import tasks,add_args
 import argparse
 from pathlib import Path
 
@@ -94,7 +94,7 @@ class TestClaims(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH,"PyTorch unavailable")
 class TestCausal(unittest.TestCase):
     def test_no_future_leakage_and_gradients(self):
-        from qwen_v25_causal import make_causal,causal_loss
+        from experiments.qwen.qwen_v25_causal import make_causal,causal_loss
         torch.manual_seed(42)
         net=make_causal(12,9,4,dim=16)
         h=torch.randn(2,12);a=torch.tensor([1,2]);y=torch.tensor([[3,4,5,6],[1,2,3,4]])
@@ -115,7 +115,7 @@ class TestCausal(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH and triton is not None and torch.cuda.is_available(),"CUDA/Triton unavailable")
 class TestCuda(unittest.TestCase):
     def test_recurrent_math(self):
-        from qwen_v25_kernels import recurrent
+        from experiments.qwen.qwen_v25_kernels import recurrent
         torch.manual_seed(4)
         q,k,v=[torch.randn(1,4,2,16,device="cuda") for _ in range(3)]
         g=-torch.rand(1,4,2,device="cuda");beta=torch.rand_like(g)
@@ -132,8 +132,8 @@ class TestCuda(unittest.TestCase):
         self.assertTrue(torch.allclose(final,state,rtol=3e-4,atol=3e-4))
 
     def test_packed_math(self):
-        from qwen_v234_sparse import make_sparse_linear
-        from qwen_v25_kernels import packed_layer
+        from experiments.qwen.qwen_v234_sparse import make_sparse_linear
+        from experiments.qwen.qwen_v25_kernels import packed_layer
         layer=make_sparse_linear(19,23,8,4,4).cuda()
         layer.initialize(torch.randn(23,19,device="cuda"));layer.freeze()
         x=torch.randn(2,19,device="cuda")

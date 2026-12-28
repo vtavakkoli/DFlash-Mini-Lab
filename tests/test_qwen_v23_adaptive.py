@@ -3,12 +3,12 @@ import importlib.util
 import unittest
 from argparse import Namespace
 from pathlib import Path
-from qwen_v23_adaptive import choose_axes,select_basis,spectralize_adaptive,collect_input_power
-from qwen_v23_spectral import SpectralConfig,dct_rows,replace_linear,make_spectral_linear
-from run_qwen_v23_adaptive import Experiment,METHODS
-from run_qwen_v23_adaptive_all import make_tasks
-from run_qwen_v21 import summarize
-from run_qwen_v20 import Config
+from experiments.qwen.qwen_v23_adaptive import choose_axes,select_basis,spectralize_adaptive,collect_input_power
+from experiments.qwen.qwen_v23_spectral import SpectralConfig,dct_rows,replace_linear,make_spectral_linear
+from experiments.qwen.run_qwen_v23_adaptive import Experiment,METHODS
+from experiments.qwen.run_qwen_v23_adaptive_all import make_tasks
+from experiments.qwen.run_qwen_v21 import summarize
+from experiments.qwen.run_qwen_v20 import Config
 import test_qwen_v21 as previous
 
 
@@ -95,7 +95,7 @@ class AdaptiveTorch(unittest.TestCase):
 
     def test_training_prefix_and_activation_hooks(self):
         import torch
-        from qwen_v21_latent import make_model
+        from experiments.qwen.qwen_v21_latent import make_model
         net=make_model(24,16,4,dim=16,zdim=4,layers=1,prefix_decay=.7)
         data=dict(h=torch.randn(8,24),a=torch.randint(16,(8,)),y=torch.randint(17,(8,4)))
         power=collect_input_power(net,data,torch.device("cpu"),8,4,8,23,1)

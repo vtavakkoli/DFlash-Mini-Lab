@@ -1,39 +1,10 @@
-name: LFM2.5 All-14 CPU benchmark
+name: Legacy LFM2.5 All-14 (manual)
 
 on:
-  pull_request:
-    paths:
-      - "Dockerfile.lfm"
-      - "real_benchmarks/**"
-      - "src/dflash_mini_lab/lfm_*.py"
-      - "src/dflash_mini_lab/v11_*.py"
-      - "src/dflash_mini_lab/v12_*.py"
-      - "src/dflash_mini_lab/v13_*.py"
-      - "src/dflash_mini_lab/v14_*.py"
-      - ".github/workflows/lfm-real-benchmark.yml"
-      - "pyproject.toml"
-      - "README.md"
-      - "docs/**"
-  push:
-    branches: [main]
-    paths:
-      - "Dockerfile.lfm"
-      - "real_benchmarks/**"
-      - "src/dflash_mini_lab/lfm_*.py"
-      - "src/dflash_mini_lab/v11_*.py"
-      - "src/dflash_mini_lab/v12_*.py"
-      - "src/dflash_mini_lab/v13_*.py"
-      - "src/dflash_mini_lab/v14_*.py"
-      - ".github/workflows/lfm-real-benchmark.yml"
-      - "pyproject.toml"
-      - "README.md"
-      - "docs/**"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "lfm25-all14-${{ github.ref }}"
@@ -234,34 +205,3 @@ jobs:
           for name, s in sorted(d['summary'].items(), key=lambda x:x[1]['speedup_vs_normal'], reverse=True):
               print(f"| {name} | {s['tokens_per_second_median']:.3f} | {s['speedup_vs_normal']:.3f}x | {100*s['mean_acceptance_rate']:.1f}% | {s['mean_target_forward_passes']:.2f} | {s['mean_guidance_work']:.1f} | {'yes' if s['all_exact'] else 'NO'} |")
           PY
-
-      - name: Prepare LFM2.5-only GitHub Pages site
-        if: github.event_name != 'pull_request'
-        run: |
-          rm -rf pages
-          mkdir -p pages
-          cp lfm-reports/report.html pages/index.html
-          cp lfm-reports/benchmark.json pages/benchmark.json
-          touch pages/.nojekyll
-
-      - name: Upload GitHub Pages artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: pages
-
-  deploy-pages:
-    if: github.event_name != 'pull_request'
-    needs: lfm25-all14
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy LFM2.5 All-14 study
-        id: deployment
-        uses: actions/deploy-pages@v4

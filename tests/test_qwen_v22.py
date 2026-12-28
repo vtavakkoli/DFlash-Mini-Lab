@@ -4,11 +4,11 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 
-from qwen_v22_cenn import validate_cenn, contraction_bound, make_cenn_model, make_cellular_denoiser
-from run_qwen_v22 import Experiment
-from run_qwen_v22_all import make_tasks
-from run_qwen_v21 import summarize
-from run_qwen_v20 import Config
+from experiments.qwen.qwen_v22_cenn import validate_cenn, contraction_bound, make_cenn_model, make_cellular_denoiser
+from experiments.qwen.run_qwen_v22 import Experiment
+from experiments.qwen.run_qwen_v22_all import make_tasks
+from experiments.qwen.run_qwen_v21 import summarize
+from experiments.qwen.run_qwen_v20 import Config
 import test_qwen_v21 as previous
 
 

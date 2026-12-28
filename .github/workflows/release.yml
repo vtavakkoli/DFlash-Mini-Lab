@@ -1,0 +1,80 @@
+name: Publish versioned release
+on:
+  push:
+    branches: [main]
+    paths:
+      - "VERSION"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versioned-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/verification-tests.yml
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Publish a new immutable-by-policy version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python scripts/check_evidence.py
+          version="$(cat VERSION)"
+          tag="v$version"
+          # Do not publish a stale workflow run after main has advanced.
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "main advanced: rerun on main to publish the intended version" >&2
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]; then
+              echo "Draft $tag already exists; inspect and resolve it manually" >&2
+              exit 1
+            fi
+            echo "Published release $tag already exists; leaving tag and assets unchanged."
+            exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "Tag $tag exists without a release; inspect before publishing." >&2
+            exit 1
+          fi
+          mkdir -p dist
+          archive="DFlash-Mini-Lab-$tag-evidence.zip"
+          python -m zipfile -c "dist/$archive" evidence
+          (cd dist && sha256sum "$archive" > SHA256SUMS)
+          python - <<'PY' > dist/release-notes.md
+          from pathlib import Path
+          v = Path("VERSION").read_text().strip()
+          lines = Path("CHANGELOG.md").read_text().splitlines()
+          start = next(i for i, line in enumerate(lines) if line.startswith(f"## {v} "))
+          end = next((i for i in range(start+1,len(lines)) if lines[i].startswith("## ")),len(lines))
+          print("\n".join(lines[start+1:end]).strip())
+          print("\nSource tag: v"+v+". Evidence archive includes the deterministic offline audits. "
+                "Zenodo assigns a DOI after ingesting the published release if the repository is enabled there.")
+          PY
+          # Create the tag at this verified source snapshot; upload the evidence
+          # and publish a normal release (not a prerelease). No force/clobber.
+          gh release create "$tag" "dist/$archive" dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "DFlash Mini Lab $tag" \
+            --notes-file dist/release-notes.md --latest
+          echo "Published $tag. Zenodo archival is external and requires prior integration." >> "$GITHUB_STEP_SUMMARY"

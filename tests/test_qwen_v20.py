@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from run_qwen_v20 import (Budget, Candidate, Config, EvidenceIndex, RoundGate,
+from experiments.qwen.run_qwen_v20 import (Budget, Candidate, Config, EvidenceIndex, RoundGate,
                           Snapshotter, append_only_update, decode_tokens,
                           summarize, wilson_lower)
 from test_qwen_v19 import Clock, Model, BadDrafter, EmptyDrafter, PartialDrafter

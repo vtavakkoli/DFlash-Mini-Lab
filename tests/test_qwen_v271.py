@@ -2,12 +2,12 @@
 import copy
 import unittest
 from types import SimpleNamespace
-from qwen_v271_verify import full_round,sequential,admission,Verifier
-from qwen_v26_scale_oracle import benchmark
-from qwen_v24_verify import outcome_points
-from run_qwen_v271 import summarize
-from run_qwen_v271_all import parser,tasks
-from check_qwen_v271_results import claim
+from experiments.qwen.qwen_v271_verify import full_round,sequential,admission,Verifier
+from experiments.qwen.qwen_v26_scale_oracle import benchmark
+from experiments.qwen.qwen_v24_verify import outcome_points
+from experiments.qwen.run_qwen_v271 import summarize
+from experiments.qwen.run_qwen_v271_all import parser,tasks
+from experiments.qwen.check_qwen_v271_results import claim
 from pathlib import Path
 
 

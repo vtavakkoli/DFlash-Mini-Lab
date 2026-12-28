@@ -3,12 +3,12 @@ import argparse
 import importlib.util
 import unittest
 from pathlib import Path
-from qwen_v26_corpus import splits,manifest,confirmation_cases,CONFIRM_TOPICS
-from qwen_v26_checkpoint import accepted_count,PrefixCostTable
-from qwen_v26_decode import choose_horizon
-from run_qwen_v26 import parser,check_v26_args,summarize
-from run_qwen_v26_all import add_args,tasks
-from qwen_v25_kernels import triton
+from experiments.qwen.qwen_v26_corpus import splits,manifest,confirmation_cases,CONFIRM_TOPICS
+from experiments.qwen.qwen_v26_checkpoint import accepted_count,PrefixCostTable
+from experiments.qwen.qwen_v26_decode import choose_horizon
+from experiments.qwen.run_qwen_v26 import parser,check_v26_args,summarize
+from experiments.qwen.run_qwen_v26_all import add_args,tasks
+from experiments.qwen.qwen_v25_kernels import triton
 
 HAS_TORCH=importlib.util.find_spec("torch") is not None
 if HAS_TORCH:import torch
@@ -99,14 +99,14 @@ class TestClaims(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH,"PyTorch unavailable")
 class TestPrefixTraining(unittest.TestCase):
     def test_risk_mask(self):
-        from qwen_v26_causal import at_risk_mask
+        from experiments.qwen.qwen_v26_causal import at_risk_mask
         pred=torch.tensor([[1,2,0,4],[5,2,3,4]])
         y=torch.tensor([[1,2,3,4],[5,2,3,4]])
         risk,prefix,same=at_risk_mask(pred,y,5)
         self.assertEqual(risk.tolist(),[[True,True,True,False],[True,False,False,False]])
         self.assertEqual(prefix.tolist(),[[True,True,False,False],[False,False,False,False]])
     def test_loss_and_teacher_shared(self):
-        from qwen_v26_causal import make_prefix,prefix_loss
+        from experiments.qwen.qwen_v26_causal import make_prefix,prefix_loss
         torch.manual_seed(26)
         teacher=torch.randn(9,12);net=make_prefix(12,9,4,dim=16,teacher=(teacher,None))
         h=torch.randn(3,12);a=torch.tensor([1,2,3]);y=torch.randint(0,10,(3,4))
@@ -125,7 +125,7 @@ class TestPrefixTraining(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH and triton is not None and torch.cuda.is_available(),"CUDA/Triton unavailable")
 class TestCuda(unittest.TestCase):
     def test_checkpoints(self):
-        from qwen_v26_checkpoint import checkpoints
+        from experiments.qwen.qwen_v26_checkpoint import checkpoints
         torch.manual_seed(26)
         q,k,v=[torch.randn(1,4,2,16,device="cuda") for _ in range(3)]
         g=-torch.rand(1,4,2,device="cuda");beta=torch.rand_like(g);initial=torch.randn(1,2,16,16,device="cuda")
@@ -140,8 +140,8 @@ class TestCuda(unittest.TestCase):
         self.assertTrue(torch.allclose(actual,torch.stack(out,1),rtol=3e-4,atol=3e-4))
         self.assertTrue(torch.allclose(record,torch.stack(states),rtol=3e-4,atol=3e-4))
     def test_fusion_graph(self):
-        from qwen_v26_causal import make_prefix
-        from qwen_v26_inference import Fused,Graph,eager
+        from experiments.qwen.qwen_v26_causal import make_prefix
+        from experiments.qwen.qwen_v26_inference import Fused,Graph,eager
         torch.manual_seed(26)
         net=make_prefix(12,17,4,dim=16).cuda().eval()
         h=torch.randn(1,12,device="cuda");a=torch.tensor([1],device="cuda")

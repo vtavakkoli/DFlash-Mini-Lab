@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dflash-mini-lab"
-version = "1.6.2"
-description = "Reproducible LFM2.5 CPU and CUDA benchmark lab for fourteen speculative-decoding mechanisms through V13 MinOp and V14 Simple PARAREAL"
+version = "27.2.0"
+description = "Research lab for hardware-calibrated speculative decoding and hybrid-state verification"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
@@ -17,6 +17,12 @@ dependencies = [
 
 [project.optional-dependencies]
 real = ["transformers==5.16.1"]
+test = ["pytest==9.0.2"]
+
+[project.urls]
+Homepage = "https://vtavakkoli.github.io/DFlash-Mini-Lab/"
+Repository = "https://github.com/vtavakkoli/DFlash-Mini-Lab"
+Issues = "https://github.com/vtavakkoli/DFlash-Mini-Lab/issues"
 
 [project.scripts]
 dflash-mini-lab = "dflash_mini_lab.cli:main"
@@ -37,5 +43,5 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = [".", "src"]
 testpaths = ["tests"]

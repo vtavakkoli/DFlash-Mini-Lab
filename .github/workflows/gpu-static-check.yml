@@ -1,4 +1,4 @@
-name: CPU/GPU direct-runner static check
+name: CPU/GPU runner compatibility
 
 on:
   pull_request:
@@ -15,7 +15,6 @@ on:
       - "README.md"
       - "docs/**"
       - ".github/workflows/gpu-static-check.yml"
-      - ".github/workflows/publish-artifacts.yml"
   push:
     branches: [main]
     paths:
@@ -31,7 +30,6 @@ on:
       - "README.md"
       - "docs/**"
       - ".github/workflows/gpu-static-check.yml"
-      - ".github/workflows/publish-artifacts.yml"
 
 permissions:
   contents: read
@@ -118,6 +116,3 @@ jobs:
           grep -q 'gpus: all' docker-compose.yml
           grep -q 'test-cpu:' docker-compose.yml
           grep -q 'test-gpu:' docker-compose.yml
-          grep -q 'gh release upload' .github/workflows/publish-artifacts.yml
-          grep -q 'lfm_aux.pt' .github/workflows/publish-artifacts.yml
-          grep -q 'lfm_dspark.pt' .github/workflows/publish-artifacts.yml

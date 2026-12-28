@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="DFlash Mini Lab — audited speculative decoding research for hybrid-state language models.">
+  <meta name="theme-color" content="#881337">
+  <title>DFlash Mini Lab · Research dashboard</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#main"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>DFlash<span class="brand-accent"> Mini Lab</span></span></a>
+    <nav aria-label="Primary">
+      <a href="#results">Results</a>
+      <a href="#method">Method</a>
+      <a href="#reproduce">Reproduce</a>
+      <a href="https://github.com/vtavakkoli/DFlash-Mini-Lab" class="nav-github">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <section class="hero wrap" aria-labelledby="headline">
+    <div class="hero-content">
+      <a class="release" href="https://github.com/vtavakkoli/DFlash-Mini-Lab/releases/tag/v$version">Research release v$version <span aria-hidden="true">↗</span></a>
+      <p class="eyebrow">Speculative decoding · Hybrid-state inference</p>
+      <h1 id="headline">Verify the prefix.<br><span>Recover the state.</span></h1>
+      <p class="lede">A hardware-calibrated research framework for speculative decoding in hybrid recurrent and attention language models. Measure what makes generation faster—and preserve the target's token decisions.</p>
+      <div class="actions">
+        <a class="button primary" href="#results">Explore audited results <span aria-hidden="true">↓</span></a>
+        <a class="button secondary" href="https://github.com/vtavakkoli/DFlash-Mini-Lab/releases">View releases <span aria-hidden="true">↗</span></a>
+      </div>
+      <p class="small-context">Qwen3.5-2B · NVIDIA A30 · FP32 · Single-seed pilot</p>
+    </div>
+    <div class="hero-panel" aria-label="Matched width-32 partial-rejection checkpoint results">
+      <div class="panel-top"><span class="pill">CONTROLLED ORACLE</span><span>Width 32</span></div>
+      <div class="large-number">$partial_speed<span>×</span></div>
+      <p class="panel-caption">Checkpoint recovery speedup vs cached greedy</p>
+      <div class="checkpoint-figure">
+        <div class="figure-title"><span>Full replay</span><span class="muted">822 target calls</span></div>
+        <div class="bar-track"><div class="bar replay" style="width:100%"></div></div>
+        <div class="figure-title"><span>Prefix checkpoint</span><span class="violet">66 target calls</span></div>
+        <div class="bar-track"><div class="bar checkpoint" style="width:$calls_width%"></div></div>
+      </div>
+      <div class="panel-footer">
+        <div><strong>$replay_before → $replay_after</strong><span>Replay tokens</span></div>
+        <div><strong>$accepted</strong><span>Accepted in both routes</span></div>
+      </div>
+      <p class="panel-note">Perfect-future and controlled draft results measure verifier capacity, not end-to-end learned decoding.</p>
+    </div>
+  </section>
+  <section class="proof-band" aria-label="Audit coverage">
+    <div class="wrap proof-grid">
+      <div><strong>$profile_count</strong><span>Passing profile transactions</span></div>
+      <div><strong>558 / 558</strong><span>Supported pairs exact, incl. oracles</span></div>
+      <div><strong>$tokens</strong><span>Actual generated reference IDs</span></div>
+      <div><strong>$accuracy%</strong><span>FastEval accuracy · unchanged</span></div>
+    </div>
+  </section>
+  <section id="results" class="wrap section">
+    <div class="section-head"><div><p class="eyebrow">01 / Evidence</p><h2>Measured inference,<br>not just theoretical ceilings.</h2></div><p class="aside-text">EOS-aware, single-seed V27.2 pilot. Speedup uses aggregate wall time relative to cached raw greedy; supported outputs match reference IDs.</p></div>
+    <div class="results-grid">
+      <article class="chart-card">
+        <h3>Actual generation performance</h3>
+        <p class="subtle">Relative throughput · vertical marker = 1× greedy</p>
+        $actual_chart
+        <p class="chart-footnote">In-repository prompt lookup uses the same verifier. It is the strongest tested actual control on both generation suites.</p>
+      </article>
+      <article class="oracle-card">
+        <p class="eyebrow">Diagnostic only</p>
+        <h3>Verification capacity</h3>
+        <div class="oracle-number">$perfect_speed<span>×</span></div>
+        <p>Perfect-future width-32 checkpoint oracle.</p>
+        <div class="thin-divider"></div>
+        <div class="oracle-number small">$partial_speed<span>×</span></div>
+        <p>Matched partial-rejection checkpoint oracle, vs $full_speed× with full replay.</p>
+        <p class="callout">These measurements isolate the recurrent recovery bottleneck. They do not measure a realistic draft predictor.</p>
+      </article>
+    </div>
+    <div class="table-card">
+      <div class="table-head"><h3>Actual pilot comparison</h3><a href="data/pilot_summary.csv" download>Download CSV ↓</a></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Detailed actual pilot results">
+        <table>
+          <thead><tr><th scope="col">Method</th><th scope="col">FastEval<br><small>50 requests</small></th><th scope="col">Generation<br><small>10 requests</small></th><th scope="col">Long-form<br><small>4 requests</small></th></tr></thead>
+          <tbody>$actual_rows</tbody>
+        </table>
+      </div>
+      <p class="chart-footnote">Ratios vs cached raw greedy. Every supported method matched the reference IDs. — = not evaluated in that suite. Native HF assisted modes unsupported; excluded.</p>
+    </div>
+    <div class="notice"><div class="notice-icon" aria-hidden="true">!</div><div><h3>Read the limits with the results</h3><p>Actual hybrid gains remain modest and prompt lookup is faster. Full 50-prompt generation and 20-prompt long-form confirmation, additional seeds, other targets, and external inference-engine comparisons are still pending. The separate earlier V27.1 repetitive, EOS-disabled development screen reached $legacy_speed×; it must not be generalized.</p></div></div>
+  </section>
+  <section id="method" class="method-section">
+    <div class="wrap section">
+      <div class="section-head"><div><p class="eyebrow">02 / Method</p><h2>State-aware verification.</h2></div><p class="aside-text">Draft cheaply. Admit only screened verification paths. Restore the exact accepted boundary rather than reconstructing it token by token.</p></div>
+      <div class="steps">
+        <article class="step"><span class="step-number">01</span><h3>Propose</h3><p>Local retrieval and the learned prefix-survival model generate candidate blocks.</p><div class="tokens" aria-label="Candidate block with four tokens"><span>t₁</span><span>t₂</span><span>t₃</span><span>t₄</span></div></article>
+        <article class="step"><span class="step-number">02</span><h3>Predict &amp; route</h3><p>Calibrated prefix survival and measured costs select the horizon, verification path or greedy bypass.</p><div class="route-labels"><span>Sequential</span><span>Full</span><span>Checkpoint</span></div></article>
+        <article class="step"><span class="step-number">03</span><h3>Verify</h3><p>Target execution identifies the accepted prefix and checks numerical eligibility for the route.</p><div class="tokens verified" aria-label="First two accepted, rejected suffix"><span>✓</span><span>✓</span><span>×</span><span>×</span></div></article>
+        <article class="step"><span class="step-number">04</span><h3>Commit or recover</h3><p>Restore the recurrent and attention-cache boundary. Fall back to the sequential path when needed.</p><div class="tokens complete" aria-label="Accepted prefix followed by authoritative correction"><span>t₁</span><span>t₂</span><span>t*</span></div></article>
+      </div>
+      <p class="small-context">Conceptual flow. The empirical profile screens specified widths and contexts; it is not a universal proof of numerical equivalence.</p>
+    </div>
+  </section>
+  <section id="reproduce" class="wrap section">
+    <div class="section-head"><div><p class="eyebrow">03 / Reproducibility</p><h2>Inspect the evidence.<br>Run the same checks.</h2></div><p class="aside-text">Audits use only the Python standard library. The repository also contains the GPU research implementations and the historical All-14 LFM2.5 track.</p></div>
+    <div class="reproduce-grid">
+      <article class="command-card"><h3>Start with the recorded evidence</h3><p>Clone the versioned source after the release is published. No GPU or model download is needed for the offline audit.</p><pre><code>git clone --branch v$version https://github.com/vtavakkoli/DFlash-Mini-Lab.git
+cd DFlash-Mini-Lab
+python scripts/check_evidence.py</code></pre><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/main/docs/v272.md" class="text-link">Full reproduction guide ↗</a></article>
+      <article class="downloads"><h3>Open research data</h3><a href="data/pilot_summary.csv" download><span>Final pilot summary<small>CSV · throughput and token accounting</small></span><span>↓</span></a><a href="data/pilot_profile.csv" download><span>Verification profile<small>CSV · route, width and context</small></span><span>↓</span></a><a href="data/pilot_comparisons.csv" download><span>Paired comparisons<small>CSV · descriptive bootstrap intervals</small></span><span>↓</span></a><a href="data/pilot_audit_inputs.zip" download><span>Auditable input archive<small>ZIP · anonymized IDs and timings</small></span><span>↓</span></a></article>
+    </div>
+    <div class="bottom-links"><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/tree/main/experiments/qwen">Qwen research source ↗</a><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/main/docs/history/README-v1.6.2.md">Historical LFM2.5 / Qwen experiments ↗</a><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/main/CITATION.cff">Citation metadata ↗</a></div>
+  </section>
+</main>
+<footer class="footer"><div class="wrap footer-inner"><div><a class="brand" href="#main"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>DFlash Mini Lab</a><p>Independent research software · MIT · Vahid Tavakkoli</p></div><div class="footer-links"><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/releases">Release v$version</a><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/main/docs/releases.md">Zenodo &amp; citation</a><a href="https://github.com/vtavakkoli/DFlash-Mini-Lab/issues">Issues</a></div></div></footer>
+</body>
+</html>

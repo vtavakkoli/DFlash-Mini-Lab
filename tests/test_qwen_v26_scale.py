@@ -3,14 +3,14 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
-from qwen_v26_scale_oracle import benchmark,injected_block,lookup,delay_projection,oracle_cases,audited_oracle,execution_policy
-from qwen_v26_scale_cuda import greedy
-from qwen_v26_scale_corpus import write_corpus,records
-from qwen_v26_corpus import confirmation_cases
-from run_qwen_v26_scale import parser,check_args,oracle_specs,summarize
-from run_qwen_v26_scale_all import parser as launch_parser,check_args as launch_check,make_tasks,oracle_admission,MODELS
-from check_qwen_v26_scale_results import multi_seed,seed_record
-from qwen_v25_kernels import triton
+from experiments.qwen.qwen_v26_scale_oracle import benchmark,injected_block,lookup,delay_projection,oracle_cases,audited_oracle,execution_policy
+from experiments.qwen.qwen_v26_scale_cuda import greedy
+from experiments.qwen.qwen_v26_scale_corpus import write_corpus,records
+from experiments.qwen.qwen_v26_corpus import confirmation_cases
+from experiments.qwen.run_qwen_v26_scale import parser,check_args,oracle_specs,summarize
+from experiments.qwen.run_qwen_v26_scale_all import parser as launch_parser,check_args as launch_check,make_tasks,oracle_admission,MODELS
+from experiments.qwen.check_qwen_v26_scale_results import multi_seed,seed_record
+from experiments.qwen.qwen_v25_kernels import triton
 
 HAS_TORCH=importlib.util.find_spec("torch") is not None
 if HAS_TORCH:import torch
@@ -170,7 +170,7 @@ class TestClaims(unittest.TestCase):
 @unittest.skipUnless(HAS_TORCH and triton is not None and torch.cuda.is_available(),"CUDA/Triton unavailable")
 class TestNativeCuda(unittest.TestCase):
     def test_single_token(self):
-        from qwen_v26_scale_cuda import supported,one_token
+        from experiments.qwen.qwen_v26_scale_cuda import supported,one_token
         torch.manual_seed(4)
         q,k,v=[torch.randn(1,1,2,16,device="cuda") for _ in range(3)]
         g=-torch.rand(1,1,2,device="cuda");beta=torch.rand_like(g)
