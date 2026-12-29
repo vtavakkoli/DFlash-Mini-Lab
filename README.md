@@ -5,6 +5,7 @@
 **Hardware-calibrated prefix-survival speculative decoding for hybrid-state language models**
 
 [![Release](https://img.shields.io/github/v/release/vtavakkoli/DFlash-Mini-Lab?filter=v*&color=881337&label=release)](https://github.com/vtavakkoli/DFlash-Mini-Lab/releases)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25730956-7C3AED)](https://doi.org/10.5281/zenodo.25730956)
 [![Verification](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/verification-tests.yml/badge.svg)](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/verification-tests.yml)
 [![Pages](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/pages.yml/badge.svg)](https://vtavakkoli.github.io/DFlash-Mini-Lab/)
 [![License](https://img.shields.io/badge/license-Non--commercial%20research-7C3AED)](LICENSE)
@@ -128,6 +129,6 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) for contributor credits.
 
 ## Citation and archival
 
-Cite the software by its release version using [CITATION.cff](CITATION.cff). The [release workflow](.github/workflows/release.yml) validates version metadata and evidence, then publishes a new immutable-by-policy semantic-version release. Zenodo automatically archives **new published GitHub releases after this repository is enabled in the owner's Zenodo GitHub integration**. A DOI is not claimed before Zenodo confirms one. See [release and DOI instructions](docs/releases.md).
+**Zenodo archive DOI:** [10.5281/zenodo.25730956](https://doi.org/10.5281/zenodo.25730956). Cite the archived software version recorded on Zenodo, or the exact Git tag used in your experiments. See [CITATION.cff](CITATION.cff). The [release workflow](.github/workflows/release.yml) validates version metadata and evidence, then publishes a new immutable-by-policy semantic-version release. Zenodo automatically archives **new published GitHub releases after this repository is enabled in the owner's Zenodo GitHub integration**. For subsequent releases, verify the newly assigned version-specific DOI before citing it. See [release and DOI instructions](docs/releases.md).
 
 [Non-Commercial Research and Paid Commercial License](LICENSE) · [Commercial licensing](docs/licensing.md) · Maintained by Vahid Tavakkoli.

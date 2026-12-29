@@ -23,6 +23,7 @@ test = ["pytest==9.0.2"]
 [project.urls]
 Homepage = "https://vtavakkoli.github.io/DFlash-Mini-Lab/"
 Repository = "https://github.com/vtavakkoli/DFlash-Mini-Lab"
+Zenodo = "https://doi.org/10.5281/zenodo.25730956"
 Issues = "https://github.com/vtavakkoli/DFlash-Mini-Lab/issues"
 Licensing = "https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/main/docs/licensing.md"
 

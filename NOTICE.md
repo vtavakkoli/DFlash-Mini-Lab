@@ -7,7 +7,7 @@ DFlash Mini Lab is source-available under the [Non-Commercial Research and Paid 
 - Previously distributed MIT-licensed material, including the `v27.2.0` release, retains its original permissions. The original MIT copyright and permission notice is preserved in the LICENSE appendix.
 - Dependencies, third-party code, datasets and externally obtained model weights remain subject to their own terms; this project does not relicense them or grant rights to them.
 
-Cite the exact software release using [CITATION.cff](CITATION.cff) and the version-specific Zenodo DOI when available. The previously published benchmark evidence is unchanged.
+Cite the exact software release using [CITATION.cff](CITATION.cff) and the [Zenodo archive DOI](https://doi.org/10.5281/zenodo.25730956) (check the archived release version). The previously published benchmark evidence is unchanged.
 
 ## Contributor credits
 
