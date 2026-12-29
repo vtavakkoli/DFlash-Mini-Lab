@@ -1,13 +1,13 @@
 cff-version: 1.2.0
-message: "If you use this research software, please cite this version. Use the Zenodo version DOI when it becomes available."
+message: "If you use this research software, please cite this version. Use the Zenodo version DOI when it becomes available. Non-commercial research is permitted under the LICENSE; commercial use requires a separate paid written license."
 title: "DFlash Mini Lab: Hardware-Calibrated Prefix-Survival Speculative Decoding"
 type: software
 authors:
   - family-names: Tavakkoli
     given-names: Vahid
-version: 27.2.0
-date-released: 2026-12-28
-license: MIT
+version: 27.2.1
+date-released: 2026-12-29
+license-url: "https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/v27.2.1/LICENSE"
 repository-code: "https://github.com/vtavakkoli/DFlash-Mini-Lab"
 url: "https://vtavakkoli.github.io/DFlash-Mini-Lab/"
 keywords:

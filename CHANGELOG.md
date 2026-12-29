@@ -1,5 +1,12 @@
 # Changelog
 
+## 27.2.1 — research and commercial licensing (2026-12-29)
+
+- Apply the DFlash Mini Lab Non-Commercial Research and Paid Commercial License v1.0 for eligible material distributed under the new terms. Commercial use requires a separate paid written license; non-commercial research requires attribution and scholarly citation where applicable.
+- Preserve the original MIT grant for previously released material, including v27.2.0, and document third-party rights.
+- Align the README, website, package metadata, citation and Zenodo metadata; include license and notice in the evidence ZIP.
+- Licensing-only release: research code and benchmark evidence are unchanged. No new performance or accuracy claims.
+
 ## 27.2.0 — research release (2026-12-28)
 
 - Organize Qwen V15–V27.2 implementations under `experiments/qwen/`, preserving the historical CLI launchers.

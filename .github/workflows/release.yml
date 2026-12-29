@@ -60,7 +60,7 @@ jobs:
           fi
           mkdir -p dist
           archive="DFlash-Mini-Lab-$tag-evidence.zip"
-          python -m zipfile -c "dist/$archive" evidence
+          python -m zipfile -c "dist/$archive" evidence LICENSE NOTICE.md CITATION.cff
           (cd dist && sha256sum "$archive" > SHA256SUMS)
           python - <<'PY' > dist/release-notes.md
           from pathlib import Path

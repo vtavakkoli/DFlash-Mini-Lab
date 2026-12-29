@@ -7,11 +7,11 @@
 [![Release](https://img.shields.io/github/v/release/vtavakkoli/DFlash-Mini-Lab?filter=v*&color=881337&label=release)](https://github.com/vtavakkoli/DFlash-Mini-Lab/releases)
 [![Verification](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/verification-tests.yml/badge.svg)](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/verification-tests.yml)
 [![Pages](https://github.com/vtavakkoli/DFlash-Mini-Lab/actions/workflows/pages.yml/badge.svg)](https://vtavakkoli.github.io/DFlash-Mini-Lab/)
-[![License](https://img.shields.io/badge/license-MIT-7C3AED)](LICENSE)
+[![License](https://img.shields.io/badge/license-Non--commercial%20research-7C3AED)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12-DC2626)](https://www.python.org/)
 [![Reproducibility](https://img.shields.io/badge/evidence-ID%20audited-DB2777)](evidence/v27.2/README.md)
 
-[**Research dashboard**](https://vtavakkoli.github.io/DFlash-Mini-Lab/) · [**Get started**](#quick-start) · [**Evidence and audit**](evidence/v27.2/README.md) · [**Release & citation**](docs/releases.md) · [**Earlier experiments**](docs/history/README-v1.6.2.md)
+[**Research dashboard**](https://vtavakkoli.github.io/DFlash-Mini-Lab/) · [**Get started**](#quick-start) · [**Evidence and audit**](evidence/v27.2/README.md) · [**Release & citation**](docs/releases.md) · [**Commercial licensing**](docs/licensing.md) · [**Earlier experiments**](docs/history/README-v1.6.2.md)
 
 </div>
 
@@ -20,6 +20,10 @@
 DFlash Mini Lab is an independent research laboratory for speculative decoding, hybrid recurrent/attention cache verification, and the cost of accepting or rejecting a draft. It is not an official implementation of the DFlash paper. The final research track is **V27.2**, built on V26 transactional verification and V27 learned prefix-survival prediction.
 
 The lab tests three verification routes: sequential greedy execution, full-block verification with replay on rejection, and recurrent-prefix checkpoint recovery. A hardware-calibrated controller chooses a route and proposal horizon using measurable costs and predicted consecutive-prefix survival. Local retrieval and learned proposals are evaluated separately.
+
+## License and commercial use
+
+**Free for non-commercial research and education. Commercial use requires a separate paid written license.** See the [full research license](LICENSE), [commercial licensing guide](docs/licensing.md), and [prior-release notice](NOTICE.md). Previously MIT-licensed material retains its existing permissions.
 
 ## Latest audited results
 
@@ -54,7 +58,7 @@ The pilot is small, single-seed and single-hardware. Prompt lookup still outperf
 Clone the **versioned research release** once its release workflow has published it:
 
 ```bash
-git clone --branch v27.2.0 --depth 1 https://github.com/vtavakkoli/DFlash-Mini-Lab.git
+git clone --branch v27.2.1 --depth 1 https://github.com/vtavakkoli/DFlash-Mini-Lab.git
 cd DFlash-Mini-Lab
 ```
 
@@ -117,4 +121,4 @@ The research implementations have moved out of the repository root. Python calle
 
 Cite the software by its release version using [CITATION.cff](CITATION.cff). The [release workflow](.github/workflows/release.yml) validates version metadata and evidence, then publishes a new immutable-by-policy semantic-version release. Zenodo automatically archives **new published GitHub releases after this repository is enabled in the owner's Zenodo GitHub integration**. A DOI is not claimed before Zenodo confirms one. See [release and DOI instructions](docs/releases.md).
 
-[MIT License](LICENSE) · Maintained by Vahid Tavakkoli.
+[Non-Commercial Research and Paid Commercial License](LICENSE) · [Commercial licensing](docs/licensing.md) · Maintained by Vahid Tavakkoli.

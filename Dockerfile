@@ -20,7 +20,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     NUMEXPR_NUM_THREADS=1
 
 WORKDIR /app
-COPY requirements.txt pyproject.toml README.md LICENSE ./
+COPY requirements.txt pyproject.toml README.md LICENSE NOTICE.md CITATION.cff ./
 COPY src ./src
 RUN python -m pip install --upgrade pip && python -m pip install .
 COPY --from=model-builder /build/models ./models
