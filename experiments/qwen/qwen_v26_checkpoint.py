@@ -128,7 +128,7 @@ class PrefixCheckpointer:
             yield
         finally:
             for obj,name,current in reversed(changed):setattr(obj,name,current)
-    def round(self,cache,block,sync=lambda:None):
+    def round(self,cache,block,sync=lambda:None,replay_forward=None):
         """One full trial; restore exact prefix state without target replay.
         Never mutate the committed cache. Runtime contract failure is explicit;
         only the caller may fall back using the untouched original cache."""
@@ -155,6 +155,23 @@ class PrefixCheckpointer:
         if state.past_key_values is not trial or set(records)!=set(expected):
             raise RuntimeError("not every recurrent layer recorded its prefix")
         good=accepted_count(block,predicted)
+        # Matched causal-recovery ablation: identical recording kernel and
+        # verification, but discard the partial trial and replay the prefix.
+        # Fully accepted trials retain the normal commit route in both arms.
+        if replay_forward is not None and good<len(block):
+            boundary=predicted[good-1]
+            del state,records,expected,layers,trial,orig
+            sync();t=time.perf_counter()
+            from experiments.qwen.qwen_v271_verify import sequential
+            cache,n,nxt,hidden,replay=sequential(cache,block,replay_forward)
+            sync()
+            return cache,n,nxt,hidden,dict(calls=1+replay["calls"],snapshots=1,shared_bytes=shared,
+                snapshot_seconds=snapshot_seconds,verify_seconds=verification,
+                replay_seconds=time.perf_counter()-t,replays=1,replay_tokens=n,
+                committed_chunks=1,boundary_rejections=0,verified_tokens=len(block),
+                checkpoint_seconds=0.,checkpoint_bytes=total,checkpoint_commits=0,
+                replay_tokens_avoided=0,screened_commits=n-1,
+                backend_failures=0,numerical_mismatches=int(n!=good or nxt!=boundary))
         t=time.perf_counter()
         # Installed cache API crops convolution/attention; explicitly restore
         # recurrent state, because cache.crop alone does NOT restore it.

@@ -92,6 +92,8 @@ watch -n 15 "python check_qwen_v272_results.py '$RUN'"
 
 Only idle **allocated, visible** GPUs are scheduled. For offline execution, use `HF_HUB_OFFLINE=1` after caching all models. Use `--stage pilot` only after smoke succeeds; full multi-seed/multi-model evaluation is expensive and is not required for offline audits. See [the reproduction guide](docs/v272.md) for precise settings and limitations.
 
+**Experimental extension:** [V27.3 matched recurrent-recovery ablation](docs/v273.md) adds EOS-aware fixed-cap lookup with/without checkpointing, same-kernel replay controls, chunked record memory profiling, precision-matched order repetitions, and an optional external vLLM comparator. No new GPU result or archived release is claimed.
+
 ### Earlier LFM2.5 track
 
 The CPU and GPU direct runners remain supported and retain their checksum-verified frozen [LFM auxiliary artifact release](https://github.com/vtavakkoli/DFlash-Mini-Lab/releases/tag/lfm25-all14-artifacts-v1).
