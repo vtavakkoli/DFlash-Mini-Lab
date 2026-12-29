@@ -17,7 +17,7 @@ COUNTS=("calls","replays","replay_tokens","checkpoint_commits","replay_tokens_av
 
 def chunk_round(cache,block,forward,checkpoint,allowed,cap,sync):
     """Verify successive chunks; never feed a rejected boundary token."""
-    pos=0;nxt=None;h=None;m=Counter();peak=0;chunks=0
+    pos=0;nxt=None;h=None;m=Counter();peak=0;chunks=0;written=0;read=0
     while pos<len(block):
         if pos and block[pos]!=nxt:break
         remaining=len(block)-pos
@@ -30,10 +30,13 @@ def chunk_round(cache,block,forward,checkpoint,allowed,cap,sync):
             chunks+=1
         if not 1<=good<=w:raise RuntimeError("invalid accepted chunk width")
         m.update({k:delta.get(k,0) for k in PHASES+COUNTS})
-        peak=max(peak,delta.get("checkpoint_bytes",0))
+        size=delta.get("checkpoint_bytes",0);peak=max(peak,size)
+        written+=delta.get("record_write_bytes",size)
+        read+=delta.get("record_restore_read_bytes",size//w if delta.get("checkpoint_commits") else 0)
         pos+=good
         if good<w:break
-    return cache,pos,nxt,h,dict(m,checkpoint_bytes=peak,chunk_calls=chunks)
+    return cache,pos,nxt,h,dict(m,checkpoint_bytes=peak,chunk_calls=chunks,
+        record_write_bytes=written,record_restore_read_bytes=read)
 
 
 def decode(forward,prompt,n,eos,round_fn,allowed,cap,sync=lambda:None):
@@ -63,7 +66,9 @@ def decode(forward,prompt,n,eos,round_fn,allowed,cap,sync=lambda:None):
             m.update({k:delta.get(k,0) for k in COUNTS if k!="calls"})
             m["chunk_calls"]+=delta.get("chunk_calls",0)
             phase.update({k:delta.get(k,0) for k in PHASES})
-            peak=max(peak,delta.get("checkpoint_bytes",0))
+            size=delta.get("checkpoint_bytes",0);peak=max(peak,size)
+            m["record_write_bytes"]+=delta.get("record_write_bytes",size)
+            m["record_restore_read_bytes"]+=delta.get("record_restore_read_bytes",size//w if delta.get("checkpoint_commits") else 0)
             trace.update(json.dumps([len(out),block,good,nxt],separators=(",",":")).encode())
         out.extend(block[:good]);history.extend(block[:good]);anchor=nxt
         if out[-1] in eos:break

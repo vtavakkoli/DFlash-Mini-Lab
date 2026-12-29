@@ -30,13 +30,16 @@ def main():
         r=d["rows"];complete=len(r)==data["expected"]
         d["summary"]=dict(completed=len(r),expected=data["expected"],all_exact=complete and all(x["exact"] for x in r),
             seconds=sum(x["seconds"] for x in r),tokens=sum(len(x["ids"]) for x in r))
-        if complete and d["summary"]["all_exact"] and all(x["methods"]["baseline"].get("exact") for x in rows):
+        if complete and d["summary"]["all_exact"] and d.get("observed_gpu")==env.get("gpu") and d.get("observed_dtype")==env.get("dtype") and all(x["methods"]["baseline"].get("exact") for x in rows):
             d["summary"]["speed_vs_reference_greedy"]=sum(x["methods"]["baseline"]["seconds"] for x in rows)/d["summary"]["seconds"]
         atomic_json(a.output,d)
     try:
-        import vllm
+        import vllm,torch
         from vllm import LLM,SamplingParams
         d["engine_version"]=vllm.__version__
+        d["observed_gpu"]=torch.cuda.get_device_name(0)
+        d["torch_version"]=str(torch.__version__)
+        d["cuda_version"]=torch.version.cuda
         spec=None if a.mode=="greedy" else dict(method=a.mode,num_speculative_tokens=a.speculative_tokens)
         if a.mode=="ngram":spec.update(prompt_lookup_min=1,prompt_lookup_max=4)
         limit=max(len(x["prompt_ids"])+x["max_tokens"] for x in rows)
@@ -46,6 +49,10 @@ def main():
         if spec is not None:kwargs["speculative_config"]=spec
         d["settings"]=kwargs
         llm=LLM(**kwargs)
+        engine=llm.llm_engine
+        cfg=getattr(engine,"model_config",None) or getattr(getattr(engine,"vllm_config",None),"model_config",None)
+        actual=getattr(cfg,"dtype",None)
+        d["observed_dtype"]=str(actual).removeprefix("torch.") if actual is not None else None
         def run(ids,n):
             params=SamplingParams(temperature=0,max_tokens=n,stop_token_ids=env["eos_ids"],
                 ignore_eos=False,detokenize=False)
@@ -53,11 +60,12 @@ def main():
             result=llm.generate([{"prompt_token_ids":ids}],params,use_tqdm=False)
             return list(result[0].outputs[0].token_ids),time.perf_counter()-t
         run([1],8)
+        started=time.monotonic()
         for i,row in enumerate(rows):
             y,seconds=run(row["prompt_ids"],row["max_tokens"])
             d["rows"].append(dict(prompt_id=row["prompt_id"],repeat=row["repeat"],topic=row["topic"],
                 ids=y,seconds=seconds,exact=y==row["reference_ids"]))
-            save();print(f"{a.mode} {i+1}/{len(rows)} exact={y==row['reference_ids']}",flush=True)
+            save();print(f"{a.mode} {i+1}/{len(rows)} ETA={(time.monotonic()-started)*(len(rows)-i-1)/(i+1):.0f}s exact={y==row['reference_ids']}",flush=True)
         d["status"]="complete";save()
     except Exception as exc:
         d["status"]="unsupported_or_failed";d["error"]=f"{type(exc).__name__}: {exc}";save()

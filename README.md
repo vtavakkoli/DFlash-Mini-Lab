@@ -94,6 +94,8 @@ Only idle **allocated, visible** GPUs are scheduled. For offline execution, use 
 
 **Experimental extension:** [V27.3 matched recurrent-recovery ablation](docs/v273.md) adds EOS-aware fixed-cap lookup with/without checkpointing, same-kernel replay controls, chunked record memory profiling, precision-matched order repetitions, and an optional external vLLM comparator. No new GPU result or archived release is claimed.
 
+**Independent validation campaign:** [V27.4 budgeted recovery and scientific validation](docs/v274.md) adds a single staged eight-GPU launcher, calibration-only chunk scheduling, precision diagnostics, matched external controls and raw-ID evidence reporting. Results are not yet established.
+
 ### Earlier LFM2.5 track
 
 The CPU and GPU direct runners remain supported and retain their checksum-verified frozen [LFM auxiliary artifact release](https://github.com/vtavakkoli/DFlash-Mini-Lab/releases/tag/lfm25-all14-artifacts-v1).

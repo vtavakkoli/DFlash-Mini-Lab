@@ -232,7 +232,7 @@ def profile_checkpoints(model,tok,device,snapshotter,a,checkpointer,forward):
                     for accepted in range(width):
                         block=list(truth[:width])
                         if accepted<width-1:block[accepted+1]=1 if truth[accepted+1]==0 else 0
-                        samples=[];phase=[];exact=True;reason=None
+                        samples=[];phase=[];exact=True;reason=None;diagnostics={}
                         try:
                             # Warmup compiles one kernel per geometry.
                             if accepted==0:checkpointer.round(base,block)
@@ -244,6 +244,12 @@ def profile_checkpoints(model,tok,device,snapshotter,a,checkpointer,forward):
                                 if not ok:reason="accepted prefix or next-token mismatch"
                                 atol=.04 if a.dtype=="bfloat16" else .002
                                 hidden_ok=bool(torch.allclose(hidden,hidden_truth[good-1],atol=atol,rtol=atol))
+                                if getattr(a,"collect_precision_diagnostics",False):
+                                    diff=(hidden.float()-hidden_truth[good-1].float()).abs()
+                                    error=float(diff.max())
+                                    if math.isfinite(error):diagnostics["hidden_max_abs_error"]=max(diagnostics.get("hidden_max_abs_error",0),error)
+                                    diagnostics["boundary_match"]=diagnostics.get("boundary_match",True) and nxt==truth[good] and good==accepted+1
+                                    if nxt!=truth[good]:diagnostics["actual_boundary_id"]=nxt;diagnostics["expected_boundary_id"]=truth[good]
                                 if not hidden_ok:reason=reason or "accepted-prefix hidden mismatch"
                                 ok=ok and hidden_ok
                                 for j in range(3):
@@ -262,7 +268,7 @@ def profile_checkpoints(model,tok,device,snapshotter,a,checkpointer,forward):
                         rows.append(dict(context=context,width=width,mode="checkpoint",accepted=accepted,exact=exact,
                             seed=seed,reason=reason,median_seconds=statistics.median(samples) if samples else None,
                             p90_seconds=percentile(samples) if samples else None,samples=len(samples),
-                            phases={k:statistics.median([p[k] for p in phase]) for k in phase[0]} if phase else {}))
+                            phases={k:statistics.median([p[k] for p in phase]) for k in phase[0]} if phase else {},**diagnostics))
                     print(f"V26 checkpoint calibration context={context} width={width} "
                           f"exact={all(x['exact'] for x in rows if x['width']==width)}",flush=True)
     checkpointer.widths={w for w in widths if any(x["width"]==w for x in rows)
