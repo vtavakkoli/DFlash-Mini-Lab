@@ -117,6 +117,15 @@ See [CPU](docs/cpu.md), [GPU](docs/gpu.md), [mechanisms](docs/algorithm.md), and
 
 The research implementations have moved out of the repository root. Python callers should import internal Qwen modules via `experiments.qwen`; launchers and the trainer entrypoint keep their old command paths.
 
+## Research and development team
+
+| Contributor | Role |
+|---|---|
+| **Vahid Tavakkoli** | Project lead and maintainer |
+| **Kabeh Mohsenzadegan** | Programmer (software development) |
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md) for contributor credits.
+
 ## Citation and archival
 
 Cite the software by its release version using [CITATION.cff](CITATION.cff). The [release workflow](.github/workflows/release.yml) validates version metadata and evidence, then publishes a new immutable-by-policy semantic-version release. Zenodo automatically archives **new published GitHub releases after this repository is enabled in the owner's Zenodo GitHub integration**. A DOI is not claimed before Zenodo confirms one. See [release and DOI instructions](docs/releases.md).

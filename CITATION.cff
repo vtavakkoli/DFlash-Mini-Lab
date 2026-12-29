@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this research software, please cite this version. Use the Zenodo version DOI when it becomes available. Non-commercial research is permitted under the LICENSE; commercial use requires a separate paid written license."
+message: "If you use this research software, please cite this version. Use the Zenodo version DOI when it becomes available. Non-commercial research is permitted under the LICENSE; commercial use requires a separate paid written license. Programmer: Kabeh Mohsenzadegan."
 title: "DFlash Mini Lab: Hardware-Calibrated Prefix-Survival Speculative Decoding"
 type: software
 authors:

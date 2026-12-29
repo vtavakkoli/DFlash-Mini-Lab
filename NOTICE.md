@@ -8,3 +8,8 @@ DFlash Mini Lab is source-available under the [Non-Commercial Research and Paid 
 - Dependencies, third-party code, datasets and externally obtained model weights remain subject to their own terms; this project does not relicense them or grant rights to them.
 
 Cite the exact software release using [CITATION.cff](CITATION.cff) and the version-specific Zenodo DOI when available. The previously published benchmark evidence is unchanged.
+
+## Contributor credits
+
+- Vahid Tavakkoli — project lead and maintainer.
+- Kabeh Mohsenzadegan — programmer (software development).

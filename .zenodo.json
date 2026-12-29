@@ -1,6 +1,6 @@
 {
   "title": "DFlash Mini Lab: Hardware-Calibrated Prefix-Survival Speculative Decoding",
-  "description": "Research software for exactness-audited speculative decoding of hybrid recurrent/attention language models, with reproducible controlled checkpoint-recovery experiments and EOS-aware pilot benchmarks. Oracle diagnostics are distinct from end-to-end learned decoding performance. Licensing: DFlash Mini Lab Non-Commercial Research and Paid Commercial License v1.0 (29 December 2026). Non-commercial research is permitted subject to attribution and citation; commercial use requires a separate paid written license. Full terms: https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/v27.2.1/LICENSE. Previously distributed MIT-licensed material retains its prior permissions.",
+  "description": "Research software for exactness-audited speculative decoding of hybrid recurrent/attention language models, with reproducible controlled checkpoint-recovery experiments and EOS-aware pilot benchmarks. Oracle diagnostics are distinct from end-to-end learned decoding performance. Licensing: DFlash Mini Lab Non-Commercial Research and Paid Commercial License v1.0 (29 December 2026). Non-commercial research is permitted subject to attribution and citation; commercial use requires a separate paid written license. Full terms: https://github.com/vtavakkoli/DFlash-Mini-Lab/blob/v27.2.1/LICENSE. Previously distributed MIT-licensed material retains its prior permissions. Programmer (software development): Kabeh Mohsenzadegan.",
   "upload_type": "software",
   "creators": [
     {
@@ -15,5 +15,11 @@
     "recurrent-state checkpointing",
     "reproducible benchmarks"
   ],
-  "access_right": "open"
+  "access_right": "open",
+  "contributors": [
+    {
+      "name": "Mohsenzadegan, Kabeh",
+      "type": "ProjectMember"
+    }
+  ]
 }
