@@ -11,6 +11,7 @@
 [![License](https://img.shields.io/badge/license-Non--commercial%20research-7C3AED)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12-DC2626)](https://www.python.org/)
 [![Reproducibility](https://img.shields.io/badge/evidence-ID%20audited-DB2777)](evidence/v27.2/README.md)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/vtavakkoli/DFlash-Mini-Lab/blob/main/notebooks/DFlash-V274-Colab-Final-Validation.ipynb)
 
 [**Research dashboard**](https://vtavakkoli.github.io/DFlash-Mini-Lab/) · [**Get started**](#quick-start) · [**Evidence and audit**](evidence/v27.2/README.md) · [**Release & citation**](docs/releases.md) · [**Commercial licensing**](docs/licensing.md) · [**Earlier experiments**](docs/history/README-v1.6.2.md)
 
@@ -95,6 +96,8 @@ Only idle **allocated, visible** GPUs are scheduled. For offline execution, use 
 **Experimental extension:** [V27.3 matched recurrent-recovery ablation](docs/v273.md) adds EOS-aware fixed-cap lookup with/without checkpointing, same-kernel replay controls, chunked record memory profiling, precision-matched order repetitions, and an optional external vLLM comparator. No new GPU result or archived release is claimed.
 
 **Independent validation campaign:** [V27.4 budgeted recovery and scientific validation](docs/v274.md) adds a single staged eight-GPU launcher, calibration-only chunk scheduling, precision diagnostics, matched external controls and raw-ID evidence reporting. Results are not yet established.
+
+**Colab validation:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/vtavakkoli/DFlash-Mini-Lab/blob/main/notebooks/DFlash-V274-Colab-Final-Validation.ipynb) — Run the remaining V27.4 benchmarks with a CUDA GPU (A100 or L4 recommended; T4 for FP32). The notebook saves per-request results to Drive, preserves compatible partial runs, and automatically exports a ZIP at the end of each session. External vLLM and DRAM probes are conditional on runtime support.
 
 ### Earlier LFM2.5 track
 
