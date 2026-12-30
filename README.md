@@ -97,7 +97,7 @@ Only idle **allocated, visible** GPUs are scheduled. For offline execution, use 
 
 **Independent validation campaign:** [V27.4 budgeted recovery and scientific validation](docs/v274.md) adds a single staged eight-GPU launcher, calibration-only chunk scheduling, precision diagnostics, matched external controls and raw-ID evidence reporting. Results are not yet established.
 
-**Colab validation:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/vtavakkoli/DFlash-Mini-Lab/blob/main/notebooks/DFlash-V274-Colab-Final-Validation.ipynb) — Run the remaining V27.4 benchmarks with a CUDA GPU (A100 or L4 recommended; T4 for FP32). The notebook saves per-request results to Drive, preserves compatible partial runs, and automatically exports a ZIP at the end of each session. External vLLM and DRAM probes are conditional on runtime support.
+**Colab validation:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/vtavakkoli/DFlash-Mini-Lab/blob/main/notebooks/DFlash-V274-Colab-Final-Validation.ipynb) — Run the remaining V27.4 benchmarks with a CUDA GPU (A100 or L4 recommended; T4 for FP32). The notebook uses an isolated Python 3.12 environment (via uv), defaults to 60-minute resumable sessions with an eight-minute export reserve, saves per-request results to Drive, and automatically exports a ZIP. Re-run the notebook for the next hour on compatible hardware; unexpected Colab termination may prevent the browser download, but previously saved requests remain in Drive. External vLLM and DRAM probes are conditional on runtime support.
 
 ### Earlier LFM2.5 track
 
